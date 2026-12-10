@@ -7,7 +7,7 @@ import copy
 
 import yaml
 
-TOOL_VERSION = "0.3.0"
+TOOL_VERSION = "0.3.1"
 SCHEMA_VERSION = "fnd-1.1"
 
 FND = {
@@ -95,7 +95,14 @@ BEHAVIOR = {
     "min_members": 5,
     "rule_min_cover": 0.5,
     "merge_share": 0.8,
-    "split_top": 0.1,
+    "split_min_share": 0.2,
+    "branch_min_share": 0.2,
+    "block_min_len": 5,
+    "block_max_len": 12,
+    "block_min_share": 0.2,
+    "block_repeat_min": 0.3,
+    "max_blocks": 20,
+    "copy_min_len": 50,
     "id_inherit_min": 0.5,
     "examples": 3,
     "seed": 20261205,

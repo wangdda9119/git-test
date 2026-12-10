@@ -1,6 +1,6 @@
 """2단계 합성 정답 코퍼스. 지어낸 외부 라이브러리(ext.lib.*)만 쓴다. 특정 프레임워크를 흉내 내지 않는다.
 
-- 행위 가족 7개 × 12개. 가족마다 '부르는 순서'가 정해져 있다.
+- 행위 가족 9개 × 12개(B6A·B6B는 호출 하나만 다른 갈래 짝). 가족마다 '부르는 순서'가 정해져 있다.
 - 구성원 변형:
     plain  그대로
     extra  관계없는 문장 1개 끼움                 → 같은 주 관용구여야 함(BP-1)
@@ -63,7 +63,23 @@ FAMILIES = {
             "store.push({STR}, c);",
             "out.mark({STR});",
             "return c;"],
+    # 갈래 짝: 한 호출(packetA / packetB)만 다르다. 1단계·묶기에서는 한 덩어리가 되기 쉬우므로 2단계 갈래 나누기로 갈려야 한다(BP-8).
+    "B6A": ["Conn c = Conn.open({STR});",
+            "Packet p = c.packetA({STR});",
+            "p.put({STR}, in.get({STR}));",
+            "Packet r = c.send(p);",
+            "out.put({STR}, r.body());",
+            "c.close();",
+            "return r;"],
+    "B6B": ["Conn c = Conn.open({STR});",
+            "Packet p = c.packetB({STR});",
+            "p.put({STR}, in.get({STR}));",
+            "Packet r = c.send(p);",
+            "out.put({STR}, r.body());",
+            "c.close();",
+            "return r;"],
 }
+BRANCH = [("B6A", "B6B")]
 # 호출이 없는 준비 문장. 1단계가 가족을 패턴으로 묶을 만큼 메서드를 길게 하려고 모든 가족 앞에 붙인다(이벤트는 생기지 않음).
 FILLER = ["int f1 = {NUM};", "boolean f2 = false;", "long f3 = {NUM}L;", "double f4 = {NUM}.5;", "char f5 = 'x';"]
 GROUP = {"B4": "G4", "B4i": "G4", "B5": "G5", "B5i": "G5"}
@@ -147,7 +163,7 @@ def generate(dest, manifest_path, seed=20261209, per_family=12, n_noise=150):
     r = g.r
     classes = {}
     truth = {"families": {k: {"statements": v, "group": GROUP.get(k, k)} for k, v in FAMILIES.items()},
-             "members": [], "concerns": sorted({x[2] for x in INJECT}), "seed": seed}
+             "members": [], "concerns": sorted({x[2] for x in INJECT}), "branches": BRANCH, "seed": seed}
     for fam in FAMILIES:
         vs = list(VARIATIONS[:per_family])
         if fam not in SWAP:

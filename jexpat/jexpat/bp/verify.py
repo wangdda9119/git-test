@@ -1,4 +1,4 @@
-"""2단계 합성 정답 대조(BP-1 행위 동일 귀속, BP-2 순서 구분, BP-3 공통 관심사, BP-5 병합 후보 정밀도)와 selftest."""
+"""2단계 합성 정답 대조(BP-1 행위 동일 귀속, BP-2 순서 구분, BP-3 공통 관심사, BP-5 병합 후보 정밀도, BP-8 갈래 구분)와 selftest."""
 import hashlib
 import json
 import os
@@ -28,7 +28,10 @@ def verify(out, manifest_path):
         bp[_key(uid)] = b
         sp[_key(uid)] = s
     conc = {r[0]: r[1] for r in con.execute("select event, verdict from bp_concerns").fetchall()}
-    merges = con.execute("select sp_a, sp_b from bp_merge").fetchall()
+    merges = []
+    for (sps,) in con.execute("select sp_patterns from bp_merge order by group_no").fetchall():
+        names = sorted(x.split(" (", 1)[0] for x in sps.split("; ") if x)
+        merges += [(a, b) for i, a in enumerate(names) for b in names[i + 1:]]
     con.close()
     fam_of = {(m["type_fqn"], m["method"]): m["family"] for m in truth["members"]}
     group = {f: v["group"] for f, v in truth["families"].items()}
@@ -71,8 +74,12 @@ def verify(out, manifest_path):
     sp_ready = {g: sum(1 for s in major.values() if group[s] == g) for g in set(group.values())}
     want_groups = {g for g in group.values() if list(group.values()).count(g) > 1}
     found_groups = {group[major[a]] for a, b in good_m}
-    res = {"pass": bp1 >= 0.85 and bp2 >= 0.9 and bp3a >= 0.9 and bp3b <= 0.05 and (bp5 is None or bp5 >= 0.7),
-           "BP-1": bp1, "BP-2": bp2, "BP-3a": bp3a, "BP-3b": bp3b, "BP-5": bp5}
+    br = truth.get("branches", [])
+    bok = sum(1 for a, b in br if main.get(a) and main.get(b) and main[a] != main[b])
+    bp8 = bok / len(br) if br else None
+    res = {"pass": bp1 >= 0.85 and bp2 >= 0.9 and bp3a >= 0.9 and bp3b <= 0.05 and (bp5 is None or bp5 >= 0.7)
+           and (bp8 is None or bp8 >= 1.0),
+           "BP-1": bp1, "BP-2": bp2, "BP-3a": bp3a, "BP-3b": bp3b, "BP-5": bp5, "BP-8": bp8}
     L = ["# 2단계 selftest (합성 정답 대조)\n", "| ID | 항목 | 값 | 기준 | 판정 |", "|---|---|---|---|---|"]
     pf = lambda ok: "PASS" if ok else "FAIL"
     L.append("| BP-1 | 순서는 같고 모양만 다른 변형이 같은 주 관용구에 든 비율 | %.3f | ≥ 0.85 | %s |" % (bp1, pf(bp1 >= 0.85)))
@@ -84,10 +91,13 @@ def verify(out, manifest_path):
     L.append("| BP-3b | 업무 호출(단위 %s 이상 등장)을 공통 관심사로 잘못 판정한 비율 | %.3f (%d종 중) | ≤ 0.05 | %s |" % (
         "20%", bp3b, len(biz), pf(bp3b <= 0.05)))
     if bp5 is None:
-        L.append("| BP-5 | 병합 후보 쌍 중 실제로 같은 행위(모양만 다른 가족)인 쌍 | 후보 0쌍 | ≥ 0.70 | 판정 불가 |")
+        L.append("| BP-5 | 병합 후보 묶음 안 SP 쌍 중 실제로 같은 행위(모양만 다른 가족)인 쌍 | 후보 0쌍 | ≥ 0.70 | 판정 불가 |")
     else:
-        L.append("| BP-5 | 병합 후보 쌍 중 실제로 같은 행위(모양만 다른 가족)인 쌍 | %.3f (%d/%d) | ≥ 0.70 | %s |" % (
+        L.append("| BP-5 | 병합 후보 묶음 안 SP 쌍 중 실제로 같은 행위(모양만 다른 가족)인 쌍 | %.3f (%d/%d) | ≥ 0.70 | %s |" % (
             bp5, len(good_m), len(merges), pf(bp5 >= 0.7)))
+    if bp8 is not None:
+        L.append("| BP-8 | 호출 하나만 다른 갈래 짝이 서로 다른 주 관용구로 갈린 비율 | %.3f (%d/%d) | = 1.00 | %s |" % (
+            bp8, bok, len(br), pf(bp8 >= 1.0)))
     L.append("| 참고 | 심어 둔 병합 짝 중 찾은 것 | %d/%d | - | INFO |" % (len(found_groups), len(want_groups)))
     for g in sorted(want_groups):
         if g not in found_groups:

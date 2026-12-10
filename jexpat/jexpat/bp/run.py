@@ -34,12 +34,15 @@ SCHEMA = {
                  ("n_events", I), ("n_core", I), ("events", V), ("core", V), ("sp_pattern", V), ("bp_pattern", V),
                  ("cover", D)],
     "bp_patterns": [("pattern_id", V), ("scope", V), ("members", I), ("areas", I), ("classes", I), ("idiom_len", I),
-                    ("idiom", V), ("sp_patterns", V), ("not_in_sp", I), ("rep_unit", V), ("inherited_from", V)],
+                    ("idiom", V), ("sp_patterns", V), ("not_in_sp", I), ("rep_unit", V), ("inherited_from", V),
+                    ("kind", V), ("full_len", I), ("branch", V), ("siblings", V)],
+    "bp_blocks": [("block_id", V), ("length", I), ("events", V), ("units", I), ("unit_share", D),
+                  ("units_repeated", I), ("occurrences", I)],
     "bp_concerns": [("event", V), ("units", I), ("unit_share", D), ("occurrences", I), ("front", D), ("middle", D),
                     ("end", D), ("stmt_ratio", D), ("local_recv_ratio", D), ("verdict", V), ("reason", V)],
     "bp_sp_cross": [("sp_pattern", V), ("members", I), ("idioms", I), ("top_idiom", V), ("top_share", D),
                     ("no_idiom", I), ("entropy", D), ("split_candidate", B), ("breakdown", V)],
-    "bp_merge": [("sp_a", V), ("sp_b", V), ("bp_pattern", V), ("share_a", D), ("share_b", D)],
+    "bp_merge": [("group_no", I), ("bp_pattern", V), ("sp_count", I), ("sp_members", I), ("sp_patterns", V)],
     "bp_metrics": [("id", V), ("name", V), ("value", V), ("target", V), ("verdict", V)],
     "bp_run_info": [("key", V), ("value", V)],
 }
@@ -107,28 +110,124 @@ def is_subseq(idiom, seq):
     return all(any(x == y for y in it) for x in idiom)
 
 
-def _idiom(members, variants, ratio):
-    """묶음 중심 이벤트 줄에 나머지를 맞춰, 무게 기준 ratio 이상이 가진 이벤트를 순서대로."""
+BLK = "[K%d]"
+
+
+def _periodic(g):
+    """더 짧은 줄을 되풀이한 것(예: 같은 6개 × 2)이면 참. 그런 것은 짧은 쪽을 접는다."""
+    L = len(g)
+    return any(all(g[i] == g[i + p] for i in range(L - p)) for p in range(1, L // 2 + 1))
+
+
+def find_blocks(units, bcfg):
+    """반복 덩어리: 단위 block_min_share 이상에 나오고, 그 단위 중 block_repeat_min 이상에서는 한 단위 안에서도 2번 이상
+    되풀이되는 연속 이벤트(길이 block_min_len~block_max_len, 호출 2개 이상). 가장 가장 많은 단위에 나오는 것(같으면 긴 것)부터 하나씩 골라 '[K번호]' 한 칸으로 접는다(바로 이어 되풀이되면 한 칸).
+    메서드 첫머리처럼 한 번만 나오는 흔한 순서는 되풀이 조건에 걸리지 않아 접지 않는다."""
+    n = len(units) or 1
+    blocks = []
+    for no in range(1, bcfg["max_blocks"] + 1):
+        units_with = Counter()
+        repeated = Counter()
+        for u in units:
+            s = [x["ev"] for x in u["_core_ev"]]
+            per = Counter()
+            for L in range(bcfg["block_min_len"], bcfg["block_max_len"] + 1):
+                for i in range(len(s) - L + 1):
+                    g = tuple(s[i:i + L])
+                    if any(e.startswith("[K") for e in g) or sum(1 for e in g if is_call(e)) < 2:
+                        continue
+                    per[g] += 1
+            units_with.update(per.keys())
+            repeated.update(g for g, c in per.items() if c >= 2)
+        cand = [g for g, c in units_with.items()
+                if c >= bcfg["block_min_share"] * n and repeated[g] >= bcfg["block_repeat_min"] * c and not _periodic(g)]
+        if not cand:
+            break
+        best = max(cand, key=lambda g: (units_with[g], len(g), tuple(reversed(g))))
+        tok = BLK % no
+        occ = 0
+        for u in units:
+            evs, out, i = u["_core_ev"], [], 0
+            while i < len(evs):
+                if tuple(x["ev"] for x in evs[i:i + len(best)]) == best:
+                    if not (out and out[-1]["ev"] == tok):  # 바로 이어 되풀이되면 한 칸으로
+                        out.append({"d": evs[i]["d"], "ev": tok, "call": None})
+                    i += len(best)
+                    occ += 1
+                else:
+                    out.append(evs[i])
+                    i += 1
+            u["_core_ev"] = out
+        blocks.append({"id": tok, "events": best, "units": units_with[best], "repeated": repeated[best],
+                       "occurrences": occ})
+    return blocks
+
+
+def _align_all(members, variants):
+    """중심 줄(base)의 칸마다 각 구성원이 가진 값: 같은 이벤트 / 다른 이벤트(바뀜) / 없음(None)."""
     import difflib
     c = members[0]
     base = variants[c]["names"]
-    tot = sum(variants[v]["weight"] for v in members)
-    pres = [0] * len(base)
+    vals = {}
     for v in members:
-        w = variants[v]["weight"]
+        row = [None] * len(base)
         if v == c:
-            for i in range(len(base)):
-                pres[i] += w
+            row = list(base)
+        else:
+            other = variants[v]["names"]
+            sm = difflib.SequenceMatcher(None, base, other, autojunk=False)
+            for op, i1, i2, j1, j2 in sm.get_opcodes():
+                if op == "equal":
+                    for k in range(i2 - i1):
+                        row[i1 + k] = base[i1 + k]
+                elif op == "replace":
+                    for k in range(min(i2 - i1, j2 - j1)):
+                        row[i1 + k] = other[j1 + k]
+        vals[v] = row
+    return base, vals
+
+
+def idioms_of(members, variants, bcfg):
+    """묶음 하나 → 관용구 후보들. 반환: [(관용구, 갈래 설명 또는 None)].
+    관용구 = 구성원 required_ratio 이상이 같은 이벤트를 가진 칸을 순서대로.
+    갈래: 관용구에 못 든 칸에서 서로 다른 값(다른 이벤트 또는 없음)이 각각 branch_min_share 이상·min_members 이상이면,
+    구성원을 그 칸들의 값 조합으로 나눠 조합마다 하위 관용구를 만든다(예: IMO 쪽 / IDO 쪽)."""
+    base, vals = _align_all(members, variants)
+    w = {v: variants[v]["weight"] for v in members}
+    tot = sum(w.values())
+    keep = [i for i in range(len(base)) if sum(w[v] for v in members if vals[v][i] == base[i]) / tot >= bcfg["required_ratio"]]
+    out = [(tuple(base[i] for i in keep), None)]
+    need = max(bcfg["branch_min_share"] * tot, bcfg["min_members"])
+    forks = []
+    for i in range(len(base)):
+        if i in keep:
             continue
-        sm = difflib.SequenceMatcher(None, base, variants[v]["names"], autojunk=False)
-        for blk in sm.get_matching_blocks():
-            for k in range(blk.size):
-                pres[blk.a + k] += w
-    return tuple(base[i] for i in range(len(base)) if pres[i] / tot >= ratio)
+        dist = Counter()
+        for v in members:
+            dist[vals[v][i]] += w[v]
+        if sum(1 for x, c in dist.items() if c >= need) >= 2:
+            forks.append(i)
+    if not forks:
+        return out
+    groups = Counter()
+    for v in members:
+        groups[tuple(vals[v][i] for i in forks)] += w[v]
+    ks = set(keep)
+    fs = set(forks)
+    for sig, c in sorted(groups.items(), key=lambda x: (-x[1], str(x[0]))):
+        if c < bcfg["min_members"]:
+            continue
+        pick = dict(zip(forks, sig))
+        idm = tuple(base[i] if i in ks else pick[i] for i in range(len(base))
+                    if i in ks or (i in fs and pick[i] is not None))
+        desc = ", ".join("%d번째 칸 %s" % (j + 1, pick[i] or "(없음)") for j, i in enumerate(forks))
+        out.append((idm, desc))
+    return out
 
 
 def assign(units, idioms, bcfg):
-    """주 관용구 지정. 반환: {unit_id: (관용구, 덮는 비율)}, 관용구별 일치 수."""
+    """주 관용구 지정. 반환: {unit_id: (관용구 번호, 덮는 비율)}, 관용구별 일치 수.
+    여럿이 맞으면 단위를 더 많이 설명하는 것(덮는 비율이 큰 것 = 더 구체적인 갈래), 같으면 일치 단위가 많은 것."""
     support = Counter()
     hits = {}
     first = defaultdict(list)
@@ -150,7 +249,7 @@ def assign(units, idioms, bcfg):
     for uid, hs in hits.items():
         if not hs:
             continue
-        k, cv = max(hs, key=lambda x: (len(idioms[x[0]]) * support[x[0]], len(idioms[x[0]]), -x[0]))
+        k, cv = max(hs, key=lambda x: (round(x[1], 9), support[x[0]], len(idioms[x[0]]), -x[0]))
         out[uid] = (k, cv)
     return out, support
 
@@ -208,6 +307,11 @@ def run(out, cfg, quiet=False):
         u["_core_ev"] = [x for x in u["_ev"] if x["ev"] not in cc]
         u["_core"] = tuple(x["ev"] for x in u["_core_ev"])
     log("  공통 관심사 %d종" % len(cc))
+    blocks = find_blocks(units, bcfg)
+    blk_len = {b["id"]: len(b["events"]) for b in blocks}
+    for u in units:
+        u["_core"] = tuple(x["ev"] for x in u["_core_ev"])
+    log("  반복 덩어리 %d개 접음" % len(blocks))
     log("[behavior 3/5] 비슷한 이벤트 줄 묶기 → 관용구 후보")
     work = [u for u in units if len(u["_core"]) >= bcfg["min_events"]]
     byk = defaultdict(list)
@@ -218,17 +322,17 @@ def run(out, cfg, quiet=False):
     variants = [{"h3": hashlib.sha256("\n".join(k).encode("utf-8")).hexdigest()[:16], "l3": list(k),
                  "names": [x.partition("|")[2] for x in k], "weight": len(byk[k])} for k in keys]
     clusters, _, cst = CL.cluster(variants, bcfg, log)
-    cand = []
-    for mem in clusters:
+    cand = {}
+    for ci, mem in enumerate(clusters):
         if sum(variants[v]["weight"] for v in mem) < bcfg["min_members"]:
             continue
-        idm = _idiom(mem, variants, bcfg["required_ratio"])
-        if len(idm) >= bcfg["min_events"] and idm not in cand:
-            cand.append(idm)
+        for idm, desc in idioms_of(mem, variants, bcfg):
+            if len(idm) >= bcfg["min_events"] and idm not in cand:
+                cand[idm] = (ci, desc)
     log("  이벤트 줄 종류 %d, 관용구 후보 %d" % (len(variants), len(cand)))
     log("[behavior 4/5] 주 관용구 지정")
     idioms = sorted(cand)
-    for _ in range(10):  # 구성원이 min_members 미만으로 줄어든 관용구를 빼고 다시 지정, 안정될 때까지
+    for _ in range(20):  # 구성원이 min_members 미만으로 줄어든 관용구를 빼고 다시 지정, 안정될 때까지
         asg, support = assign(work, idioms, bcfg)
         cnt = Counter(k for k, _ in asg.values())
         keep = [idm for k, idm in enumerate(idioms) if cnt[k] >= bcfg["min_members"]]
@@ -245,8 +349,11 @@ def run(out, cfg, quiet=False):
         us = sorted(by_idm[k], key=lambda u: u["unit_id"])
         areas = sorted({u["area"] for u in us})
         sig = hashlib.sha256(SEP.join(idm).encode("utf-8")).hexdigest()[:12]
-        pats.append({"k": k, "idiom": idm, "units": us, "areas": areas, "sig": sig,
-                     "scope": "M" if len(areas) >= cfg["pattern"]["min_areas"] else "S"})
+        full = sum(blk_len.get(e, 1) for e in idm)
+        scope = "M" if len(areas) >= cfg["pattern"]["min_areas"] else "S"
+        pats.append({"k": k, "idiom": idm, "units": us, "areas": areas, "sig": sig, "scope": scope,
+                     "full_len": full, "cluster": cand[idm][0], "branch": cand[idm][1],
+                     "kind": "복사 의심" if full >= bcfg["copy_min_len"] and scope == "S" else "관용구"})
     pats.sort(key=lambda p: (-len(p["units"]), p["sig"]))
     used, taken = set(), set()
     for p in pats:
@@ -269,6 +376,11 @@ def run(out, cfg, quiet=False):
                 n += 1
         used.add(pid)
         p["id"] = pid
+    by_cl = defaultdict(list)
+    for p in pats:
+        by_cl[p["cluster"]].append(p["id"])
+    for p in pats:
+        p["siblings"] = [x for x in by_cl[p["cluster"]] if x != p["id"]]
     pid_of_k = {p["k"]: p["id"] for p in pats}
     bp_of = {uid: (pid_of_k[k], cv) for uid, (k, cv) in asg.items()}
     log("  행위 패턴 %d개, 들어간 단위 %d" % (len(pats), len(bp_of)))
@@ -284,7 +396,10 @@ def run(out, cfg, quiet=False):
         T["bp_patterns"].append((p["id"], p["scope"], len(p["units"]), len(p["areas"]),
                                  len({u["type_fqn"] for u in p["units"]}), len(p["idiom"]), SEP.join(p["idiom"]),
                                  "; ".join("%s %d" % kv for kv in sorted(spc.items(), key=lambda x: (-x[1], x[0]))),
-                                 spc.get("(SP 없음)", 0), p["units"][0]["unit_id"], p["inherited"]))
+                                 spc.get("(SP 없음)", 0), p["units"][0]["unit_id"], p["inherited"], p["kind"],
+                                 p["full_len"], p["branch"], "; ".join(p["siblings"])))
+    T["bp_blocks"] = [(b["id"], len(b["events"]), SEP.join(b["events"]), b["units"], round(b["units"] / max(len(units), 1), 4),
+                       b["repeated"], b["occurrences"]) for b in blocks]
     T["bp_concerns"] = cc_rows
     sp_members = defaultdict(list)
     for u in units:
@@ -298,18 +413,24 @@ def run(out, cfg, quiet=False):
         top = c.most_common(1)[0] if c else (None, 0)
         cross.append([sp, len(us), len(c), top[0], round(top[1] / len(us), 4), none, round(entropy(c), 4), False,
                       "; ".join("%s %d" % kv for kv in sorted(c.items(), key=lambda x: (-x[1], x[0])))
-                      + ("; (관용구 없음) %d" % none if none else "")])
-    ents = sorted((r[6] for r in cross if r[2] >= 2), reverse=True)
-    if ents:
-        cut = ents[max(0, math.ceil(len(ents) * bcfg["split_top"]) - 1)]
-        for r in cross:
-            r[7] = r[2] >= 2 and r[6] >= cut
+                      + ("; (관용구 없음) %d" % none if none else ""), c])
+    need = lambda n: max(bcfg["split_min_share"] * n, bcfg["min_members"])
+    for r in cross:
+        r[7] = sum(1 for c in r[9].values() if c >= need(r[1])) >= 2
+        del r[9]
     T["bp_sp_cross"] = [tuple(r) for r in cross]
-    tops = [(r[0], r[3], r[4]) for r in cross if r[3] and r[4] >= bcfg["merge_share"]]
-    for i in range(len(tops)):
-        for j in range(i + 1, len(tops)):
-            if tops[i][1] == tops[j][1]:
-                T["bp_merge"].append((tops[i][0], tops[j][0], tops[i][1], tops[i][2], tops[j][2]))
+    grp = defaultdict(list)
+    for r in cross:
+        if r[3] and r[4] >= bcfg["merge_share"]:
+            grp[r[3]].append(r)
+    gno = 0
+    for bp in sorted(grp, key=lambda b: (-len(grp[b]), b)):
+        rs = grp[bp]
+        if len(rs) < 2:
+            continue
+        gno += 1
+        T["bp_merge"].append((gno, bp, len(rs), sum(r[1] for r in rs),
+                              "; ".join("%s (구성원 %d, %d%%)" % (r[0], r[1], round(r[4] * 100)) for r in rs)))
     n_units = len(units)
     in_bp = len(bp_of)
     new = sum(1 for uid in bp_of if uid not in sp_of)
@@ -323,8 +444,10 @@ def run(out, cfg, quiet=False):
         ("BP-4", "결과 통제: 관용구 수 / 처리 시간", "%d / %.1fs" % (len(pats), sec), "≤ 5,000", "PASS" if len(pats) <= 5000 else "FAIL"),
         ("BP-6", "참고: 1단계 패턴에 없던 단위가 행위 패턴에 든 비율", "%.2f%%p (%d개, 1단계 덮음 %d개)" % (
             100.0 * new / n_units if n_units else 0, new, in_sp), "≥ 3%p (참고)", "INFO"),
-        ("BP-c", "SP 병합 후보 쌍 / 분할 후보", "%d / %d" % (len(T["bp_merge"]), sum(1 for r in cross if r[7])), "보고", "INFO"),
-        ("BP-1~3,5", "합성 정답 대조(행위 동일 귀속·순서 구분·공통 관심사·병합 정밀도)", "jexpat behavior selftest", "별도", "별도"),
+        ("BP-c", "SP 병합 후보 묶음 / 분할 후보", "%d / %d" % (len(T["bp_merge"]), sum(1 for r in cross if r[7])), "보고", "INFO"),
+        ("BP-d", "반복 덩어리 / 갈래로 나뉜 관용구 / 복사 의심", "%d / %d / %d" % (
+            len(blocks), sum(1 for p in pats if p["branch"]), sum(1 for p in pats if p["kind"] == "복사 의심")), "보고", "INFO"),
+        ("BP-1~3,5,8", "합성 정답 대조(행위 동일 귀속·순서 구분·공통 관심사·병합 정밀도·갈래 구분)", "jexpat behavior selftest", "별도", "별도"),
         ("BP-7", "사람 판정(상위 20개 관용구가 업무 흐름으로 의미 있는가)", "검수에서", "≥ 70%", "PENDING"),
     ]
     T["bp_metrics"] = M
@@ -338,7 +461,9 @@ def run(out, cfg, quiet=False):
         json.dump({"tool_version": C.TOOL_VERSION, "rule_min_cover": bcfg["rule_min_cover"],
                    "concerns": sorted(cc),
                    "how": "단위의 핵심 이벤트(공통 관심사 제외) 안에 idiom이 순서대로 모두 있고, idiom 길이 / 핵심 이벤트 수 ≥ "
-                          "rule_min_cover 이면 일치. 여럿이면 (길이 × 일치 단위 수)가 큰 것",
+                          "rule_min_cover 이면 일치. 여럿이면 덮는 비율이 큰 것, 같으면 일치 단위가 많은 것. "
+                          "핵심 이벤트는 blocks의 연속 이벤트를 '[K번호]' 한 칸으로 접은 것",
+                   "blocks": {b["id"]: list(b["events"]) for b in blocks},
                    "rules": [{"pattern_id": p["id"], "idiom": list(p["idiom"])} for p in pats]},
                   fh, ensure_ascii=False, indent=1)
     from .report import write_report

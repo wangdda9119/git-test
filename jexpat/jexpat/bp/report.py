@@ -43,11 +43,30 @@ def write_report(bdir, T, pats, units, bcfg, top=30):
     rows = [(r[0], "%d (%s)" % (r[1], _pct(r[2])), "%s / %s / %s" % (_pct(r[4]), _pct(r[5]), _pct(r[6])), _pct(r[7]),
              _pct(r[8]), r[9], r[10]) for r in T["bp_concerns"]]
     a(_tbl(["호출", "단위 수", "앞/중간/끝", "문장 호출", "지역변수 수신", "판정", "근거"], rows) if rows else "해당 없음")
-    a("\n## 4. 행위 패턴 (단위 많은 순 상위 %d, 전체: csv/bp_patterns.csv)\n" % top)
-    for p, r in list(zip(pats, T["bp_patterns"]))[:top]:
+    a("\n## 4. 반복 덩어리\n")
+    a("단위 %s 이상에 나오고, 그 단위 중 %s 이상에서는 한 단위 안에서 2번 이상 되풀이되는 연속 이벤트(%d~%d개, 호출 2개 이상)를 "
+      "가장 많은 단위에 나오는 것(같으면 긴 것)부터 골라 `[K번호]` 한 칸으로 접은 뒤 묶었다(바로 이어 되풀이되면 한 칸). 관용구 안의 `[K번호]`는 아래 이벤트 줄 전체를 뜻한다.\n" % (
+          _pct(bcfg["block_min_share"]), _pct(bcfg["block_repeat_min"]), bcfg["block_min_len"], bcfg["block_max_len"]))
+    if T["bp_blocks"]:
+        for r in T["bp_blocks"]:
+            a("- **%s** — 길이 %d · 단위 %d (%s) · 되풀이 단위 %d · 접은 횟수 %d" % (r[0], r[1], r[3], _pct(r[4]), r[5], r[6]))
+            a("  - " + r[2])
+    else:
+        a("해당 없음")
+    rows = list(zip(pats, T["bp_patterns"]))
+    idi = [x for x in rows if x[1][11] != "복사 의심"]
+    cpy = [x for x in rows if x[1][11] == "복사 의심"]
+
+    def show(p, r):
         a("### %s — 단위 %d · 업무영역 %d · 클래스 %d" % (r[0], r[2], r[3], r[4]))
         if r[10]:
             a("- ID 승계: %s" % r[10])
+        if r[13]:
+            a("- 갈래: %s" % r[13])
+        if r[14]:
+            a("- 같은 묶음에서 나온 형제 패턴: %s" % r[14])
+        if r[12] != r[5]:
+            a("- 길이: %d (덩어리 펼치면 %d)" % (r[5], r[12]))
         a("- 1단계 패턴 분포: %s" % r[7])
         a("\n```")
         for i, ev in enumerate(p["idiom"], 1):
@@ -56,23 +75,36 @@ def write_report(bdir, T, pats, units, bcfg, top=30):
         for u in p["units"][:bcfg["examples"]]:
             a("- 예: `%s` (%s:%d)" % (u["unit_id"].split("#", 1)[-1], u["path"], u["line"]))
         a("")
-    a("## 5. 1단계 분할 후보 (한 SP 패턴 안에서 주 관용구가 고르게 갈린 상위 %s)\n" % _pct(bcfg["split_top"]))
+    a("\n## 5. 행위 패턴 (단위 많은 순 상위 %d, 전체: csv/bp_patterns.csv)\n" % top)
+    a("한 묶음 안에서 특정 칸의 값이 둘 이상으로 갈리고(각 구성원 %s 이상) 그 값이 관용구에 못 들었으면, 값 조합마다 하위 관용구(갈래)를 "
+      "따로 만든다. 단위는 자기를 더 많이 설명하는 관용구(덮는 비율이 큰 것)에 든다.\n" % _pct(bcfg["branch_min_share"]))
+    for p, r in idi[:top]:
+        show(p, r)
+    a("## 6. 복사 의심 (덩어리를 펼친 길이 %d 이상 · 업무영역 1곳)\n" % bcfg["copy_min_len"])
+    a("관용구라기보다 한 업무영역 안에서 메서드를 통째로 복사한 것으로 보이는 패턴. 따로 표시만 한다.\n")
+    if cpy:
+        a(_tbl(["ID", "단위", "클래스", "길이(펼침)", "예"], [(r[0], r[2], r[4], r[12], r[9].split("#", 1)[-1]) for p, r in cpy]))
+    else:
+        a("해당 없음")
+    a("\n## 7. 1단계 분할 후보 (한 SP 패턴 안에 구성원 %s 이상·%d개 이상인 주 관용구가 2개 이상)\n" % (
+        _pct(bcfg["split_min_share"]), bcfg["min_members"]))
     sp = [r for r in T["bp_sp_cross"] if r[7]]
     a(_tbl(["SP 패턴", "구성원", "관용구 종류", "분포", "엔트로피"], [(r[0], r[1], r[2], r[8], r[6]) for r in sp]) if sp else "해당 없음")
-    a("\n## 6. 1단계 병합 후보 (서로 다른 SP 패턴인데 구성원 %s 이상이 같은 주 관용구)\n" % _pct(bcfg["merge_share"]))
-    a(_tbl(["SP 패턴 A", "SP 패턴 B", "공유 행위 패턴", "A 비율", "B 비율"],
-           [(r[0], r[1], r[2], _pct(r[3]), _pct(r[4])) for r in T["bp_merge"]]) if T["bp_merge"] else "해당 없음")
+    a("\n## 8. 1단계 병합 후보 묶음 (구성원 %s 이상이 같은 주 관용구를 가진 SP 패턴들)\n" % _pct(bcfg["merge_share"]))
+    a(_tbl(["묶음", "공유 행위 패턴", "SP 수", "SP 구성원 합", "SP 패턴 (구성원, 비율)"], T["bp_merge"]) if T["bp_merge"] else "해당 없음")
     a("\n후보는 제시만 한다. 실제 병합·분할은 검수에서 정한다.")
-    a("\n## 7. 산출물\n")
+    a("\n## 9. 산출물\n")
     a(_tbl(["파일", "내용"], [
-        ("behavior.duckdb / csv/", "bp_units(단위별 전체·핵심 이벤트, SP·BP 소속), bp_patterns, bp_concerns, bp_sp_cross, bp_merge, bp_metrics"),
+        ("behavior.duckdb / csv/", "bp_units(단위별 전체·핵심 이벤트, SP·BP 소속), bp_patterns(kind·갈래·형제 포함), bp_blocks, bp_concerns, bp_sp_cross, bp_merge(묶음), bp_metrics"),
         ("rules.json", "관용구 판별 규칙(공통 관심사 목록 포함)"),
         ("table_hashes.json", "결정성 확인용 표 해시"),
     ]))
-    a("\n## 8. 한계\n")
+    a("\n## 10. 한계\n")
     a("- 데이터 흐름 요약(BP-R7: 지역 변수 정의 → 사용 추적)은 아직 없다.")
     a("- 익명 클래스 몸체 안의 호출은 이벤트에 넣지 않는다(1단계와 같이 한 덩어리로 본다).")
     a("- 한 줄 안의 호출은 괄호가 닫히는 순서(인자 안 호출 먼저)로 놓는다. `a && b()`처럼 조건에 따라 실행되지 않는 호출도 이벤트에 들어간다.")
+    a("- 여러 관용구가 맞으면 덮는 비율이 큰(더 구체적인) 것을 고른다. 계획서 BP-R6(길이 × 지지도 최대)과 다르다.")
+    a("- 반복 덩어리는 이벤트 줄이 정확히 같을 때만 접는다. 중간에 한 칸이라도 다르면 접지 않는다.")
     a("- 계획서의 closed 순차 패턴 마이닝(BIDE) 대신 1단계와 같은 묶기 방식을 썼다. 관용구는 '묶음 구성원 대부분이 가진 이벤트 순서'다.")
     p = os.path.join(bdir, "report.md")
     with open(p, "w", encoding="utf-8") as fh:
