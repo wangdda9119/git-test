@@ -1,0 +1,218 @@
+# 범용 테스트 점검 항목. 각 항목은 fnd.duckdb에 대한 SQL 1개(숫자 1개 반환)와 기준이다.
+# 패턴 단계 표는 p. 을 붙여 조회한다(pattern.duckdb를 p로 붙여 둔다).
+# 모든 항목은 applies: all 이다. 특정 코드에만 맞춘 점검은 두지 않는다.
+# level: gate(도구 품질 필수) | oracle(독립 정답과 대조) | info(비교용 수치, 판정 없음)
+# applies: all 또는 코퍼스 이름 목록. 프레임워크 지식은 이 파일(테스트 데이터)에만 둔다. 도구 코드에는 넣지 않는다.
+# G0(결정성)은 bench.py가 2회 실행 해시로 직접 판정한다.
+
+- id: G1
+  name: Java 파싱 성공률 (FND-1)
+  level: gate
+  applies: all
+  op: ">="
+  threshold: 0.99
+  sql: select avg(case when parse_ok then 1.0 else 0 end) from files where kind='java'
+
+- id: G2
+  name: EXT? 비율 (FND-5)
+  level: gate
+  applies: all
+  op: "<="
+  threshold: 0.20
+  sql: select avg(case when recv_type like 'EXT?%' then 1.0 else 0 end) from calls
+
+- id: G3
+  name: 추출 중 예외로 실패한 Java 파일 수
+  level: gate
+  applies: all
+  op: "=="
+  threshold: 0
+  sql: select count(*) from files where kind='java' and note is not null
+
+- id: G4
+  name: 단위 키 중복 수 (같은 키 2개 이상)
+  level: gate
+  applies: all
+  op: "=="
+  threshold: 0
+  sql: select count(*) - count(distinct unit_key) from methods
+
+- id: G5
+  name: 호출 대상 단위가 단위 표에 없는 수 (참조 무결성)
+  level: gate
+  applies: all
+  op: "=="
+  threshold: 0
+  sql: >-
+    select count(*) from calls c where target_unit is not null
+    and not exists (select 1 from methods m where m.unit_key = c.target_unit)
+
+- id: G6
+  name: 소속·역할이 비어 있는 내부 타입 수
+  level: gate
+  applies: all
+  op: "=="
+  threshold: 0
+  sql: select count(*) from types where origin not in ('COM','BIZ') or origin is null or role is null
+
+- id: O1
+  name: XML에 적힌 내부 클래스 FQN의 연결 재현율 (FND-R6)
+  level: oracle
+  applies: all
+  op: ">="
+  threshold: 0.99
+  sql: >-
+    with v as (select distinct x.path, x.line, x.tag, x.attr, x.value from xml_nodes x
+               join types t on t.fqn = replace(trim(x.value), '$', '.')),
+         l as (select distinct xml_path, line, tag, attr, value from class_xml_links where match = 'fqn')
+    select avg(case when l.value is not null then 1.0 else 0 end) from v
+    left join l on l.xml_path = v.path and l.line = v.line and l.tag = v.tag and l.attr = v.attr and l.value = v.value
+
+- id: O2
+  name: XML에 적힌 내부 클래스 짧은 이름(유일)의 연결 재현율 (FND-R6)
+  level: oracle
+  applies: all
+  op: ">="
+  threshold: 0.95
+  sql: >-
+    with u as (select simple, any_value(fqn) fqn from types where not is_anon and not is_local
+               group by simple having count(*) = 1),
+         v as (select distinct x.path, x.line, x.tag, x.attr, x.value from xml_nodes x join u on u.simple = trim(x.value)
+               where length(x.value) >= 3 and upper(left(x.value, 1)) = left(x.value, 1)),
+         l as (select distinct xml_path, line, tag, attr, value from class_xml_links where match = 'simple')
+    select avg(case when l.value is not null then 1.0 else 0 end) from v
+    left join l on l.xml_path = v.path and l.line = v.line and l.tag = v.tag and l.attr = v.attr and l.value = v.value
+
+- id: O3
+  name: XML 파일이 하나도 없는 코퍼스의 값 연결 수 (없는 대상에 연결하면 오탐)
+  level: oracle
+  applies: all
+  op: "=="
+  threshold: 0
+  sql: >-
+    select case when (select count(*) from files where kind='xml') = 0
+           then (select count(*) from value_links) else 0 end
+
+- id: P1
+  name: "[패턴] 덮는 비율 계산 정합성 (SP-4b)"
+  level: gate
+  applies: all
+  op: "=="
+  threshold: 1
+  sql: select count(*) from p.sp_metrics where id = 'SP-4b' and verdict = 'PASS'
+
+- id: P2
+  name: "[패턴] 같은 단위가 두 번 나온 수"
+  level: gate
+  applies: all
+  op: "=="
+  threshold: 0
+  sql: select count(*) - count(distinct unit_id) from p.sp_units
+
+- id: P3
+  name: "[패턴] 규칙 자체 확인 - 구성원이 자기 규칙에 걸리는 비율 (SP-5a)"
+  level: gate
+  applies: all
+  op: ">="
+  threshold: 0.95
+  sql: select cast(split_part(value, ' ', 1) as double) from p.sp_metrics where id = 'SP-5a'
+
+- id: P4
+  name: "[패턴] 규칙 자체 확인 - 다른 패턴으로 잘못 걸리는 비율 (SP-5b)"
+  level: gate
+  applies: all
+  op: "<="
+  threshold: 0.05
+  sql: select cast(split_part(value, ' ', 1) as double) from p.sp_metrics where id = 'SP-5b'
+
+- id: P6
+  name: "[패턴] 일치 정도 정합성 SP-6a~e (분포 합, 거리와 다른 줄 수, 최저 비율, 대표=완전 일치, 누적 끝값)"
+  level: gate
+  applies: all
+  op: "=="
+  threshold: 5
+  sql: select count(*) from p.sp_metrics where id in ('SP-6a','SP-6b','SP-6c','SP-6d','SP-6e') and verdict = 'PASS'
+
+- id: P7
+  name: "[패턴] 패턴에 든 메서드 수 = 메서드별 차이 표 줄 수"
+  level: gate
+  applies: all
+  op: "=="
+  threshold: 0
+  sql: >-
+    select abs((select count(*) from p.sp_units where pattern_id is not null) - (select count(*) from p.sp_member_diff))
+
+- id: P8
+  name: "[패턴] 패턴별 표의 '새로 더 덮음' 합 = 덮인 클래스 수"
+  level: gate
+  applies: all
+  op: "=="
+  threshold: 0
+  sql: >-
+    select abs(coalesce((select sum(new_classes) from p.sp_pattern_coverage), 0)
+     - (select covered from p.sp_overview where item like '클래스%'))
+
+- id: P9
+  name: "[패턴] 차이가 있다는데 설명이 비었거나, 차이가 없다는데 설명이 있는 메서드 수"
+  level: gate
+  applies: all
+  op: "=="
+  threshold: 0
+  sql: >-
+    select count(*) from p.sp_member_diff
+    where (diff_lines > 0 and coalesce(detail, '') = '') or (diff_lines = 0 and coalesce(detail, '') <> '')
+    or diff_lines <> length(detail) - length(replace(detail, chr(10), '')) + (case when diff_lines > 0 then 1 else 0 end)
+
+- id: P5
+  name: "[패턴] 빈칸 위치가 템플릿 줄 범위를 벗어난 수"
+  level: gate
+  applies: all
+  op: "=="
+  threshold: 0
+  sql: >-
+    select count(*) from p.sp_holes h where not exists
+    (select 1 from p.sp_template_lines t where t.pattern_id = h.pattern_id and t.line_no = h.line_no)
+
+- id: I1
+  name: 수신자 미해석('?')에서 채택된 값 연결 규칙 수 (오탐 의심)
+  level: info
+  applies: all
+  sql: select count(*) from link_rules where status = 'ADOPTED' and context like '?.%'
+
+- id: I2
+  name: 역할 OTHER 비율 (이름 있는 타입)
+  level: info
+  applies: all
+  sql: select avg(case when role = 'OTHER' then 1.0 else 0 end) from types where not is_anon and not is_local
+
+- id: I3
+  name: 생성 코드로 표시된 Java 파일 수 (FND-R2)
+  level: info
+  applies: all
+  sql: select count(*) from files where kind='java' and generated
+
+- id: I4
+  name: "[패턴] 패턴 수"
+  level: info
+  applies: all
+  sql: select count(*) from p.sp_patterns
+
+- id: I5
+  name: "[패턴] 패턴이 덮는 코드 줄 비율"
+  level: info
+  applies: all
+  sql: >-
+    select round(sum(case when pattern_id is not null then loc else 0 end) * 1.0
+                 / nullif(sum(case when kind = 'method' then loc else 0 end), 0), 3) from p.sp_units
+
+- id: I6
+  name: "[패턴] 품질 LOW 패턴 비율"
+  level: info
+  applies: all
+  sql: select round(avg(case when quality = 'LOW' then 1.0 else 0 end), 3) from p.sp_patterns
+
+- id: I7
+  name: "[패턴] 생성 코드 의심 패턴 수"
+  level: info
+  applies: all
+  sql: select count(*) from p.sp_patterns where generated_suspect

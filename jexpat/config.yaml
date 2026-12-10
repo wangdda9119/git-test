@@ -1,0 +1,103 @@
+# jexpat 설정. 단계별 구역(fnd, pattern, behavior). 값은 단계 계획 기본값이다.
+fnd:
+  exclude_dirs:
+  - target
+  - build
+  - out
+  - bin
+  - classes
+  - node_modules
+  - .git
+  - .svn
+  - .idea
+  - .gradle
+  - .settings
+  test_dirs:
+  - test
+  - tests
+  test_file_globs:
+  - '*Test.java'
+  - '*Tests.java'
+  - '*IT.java'
+  - '*TestCase.java'
+  exclude_globs: []
+  xml_exts:
+  - .xml
+  fallback_encoding: cp949
+  jdk_prefixes:
+  - java.
+  - javax.
+  - jdk.
+  - sun.
+  - com.sun.
+  - org.w3c.dom.
+  - org.xml.sax.
+  - org.ietf.
+  - org.omg.
+  com_top: 0.05
+  com_min_fanin: 2
+  wrapper_max_stmts: 3
+  min_match: 0.8
+  min_values: 20
+  max_contexts: 50
+  min_value_len: 3
+  near_miss_match: 0.5
+  near_miss_min_values: 5
+  role_min_share: 0.01
+  role_min_count: 2
+  rule_min_support: 0.02
+  rule_min_count: 5
+  rule_min_conf: 0.8
+  verb_top: 30
+  suffix_top: 20
+  key_literal_ratio: 0.9
+  key_min_calls: 20
+  area_prefix_share: 0.95
+  area_group_max: 30
+  area_bootstrap: 30
+  area_stable: 0.8
+  area_min_distinct: 5
+  long_method_stmts: 200
+  seed: 20261205
+  sample_top: 50
+  sample_random: 50
+  link_sample: 50
+pattern:
+  trivial_min_stmts: 3
+  min_members: 5
+  min_areas: 2
+  num_perm: 128
+  lsh_threshold: 0.5
+  apted_max: 0.2
+  max_lines: 2000
+  max_pairs: 200000
+  required_ratio: 0.9
+  s_min: 0.5
+  h_max: 2
+  generated_size: 30
+  generated_identical: 0.95
+  rule_min_cover: 0.5
+  fp_sample: 1000
+  id_inherit_min: 0.5
+  catalog_top: 200
+  examples: 3
+  seed: 20261205
+behavior:
+  min_events: 3
+  cc_min_share: 0.2
+  cc_min_third: 0.15
+  cc_stmt_min: 0.9
+  cc_local_max: 0.1
+  num_perm: 128
+  lsh_threshold: 0.5
+  apted_max: 0.2
+  max_lines: 2000
+  max_pairs: 200000
+  required_ratio: 0.8
+  min_members: 5
+  rule_min_cover: 0.5
+  merge_share: 0.8
+  split_top: 0.1
+  id_inherit_min: 0.5
+  examples: 3
+  seed: 20261205

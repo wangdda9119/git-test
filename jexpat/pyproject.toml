@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jexpat"
+version = "0.3.0"
+description = "Java 소스 AS-IS 분석 도구 - 기본(fnd)·1단계 구조 패턴(pattern)·2단계 행위 패턴(behavior) CLI"
+requires-python = ">=3.9"
+dependencies = [
+  "tree-sitter>=0.23",
+  "tree-sitter-java>=0.23,<0.24",
+  "lxml>=5.0",
+  "charset-normalizer>=3.0",
+  "duckdb>=1.0",
+  "PyYAML>=6.0",
+  "numpy>=1.22",
+  "apted>=1.0.3",
+]
+
+[project.scripts]
+jexpat = "jexpat.cli:main"
+
+[tool.setuptools]
+packages = ["jexpat", "jexpat.sp", "jexpat.bp", "jexpat.stages"]
+
+[tool.setuptools.package-data]
+jexpat = ["bench_data/*.yaml"]

@@ -1,0 +1,240 @@
+"""범용 테스트: 여러 프레임워크의 공개 코드로 기본·패턴 단계를 돌려 같은 기준으로 점검·비교한다.
+
+  jexpat bench fetch            corpora.yaml의 저장소를 고정 커밋으로 받기(git 필요)
+  jexpat bench run              전체 실행(코퍼스마다 2회: 결정성 확인) + 합성 정답 selftest
+  jexpat bench run --only egov  일부만
+"""
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+import yaml
+
+from .pipeline import run as fnd_run
+from .sp.run import run as sp_run
+from .bp.run import run as bp_run
+
+HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench_data")
+
+
+def load(name):
+    with open(os.path.join(HERE, name), encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+def fetch(cdir, only):
+    os.makedirs(cdir, exist_ok=True)
+    for c in load("corpora.yaml"):
+        if only and c["name"] not in only:
+            continue
+        d = os.path.join(cdir, c["name"])
+        if os.path.isdir(d):
+            print("[%s] 이미 있음: %s" % (c["name"], d))
+            continue
+        print("[%s] 받는 중 %s @ %s" % (c["name"], c["repo"], c["commit"][:10]))
+        os.makedirs(d)
+        for cmd in (["git", "init", "-q"], ["git", "remote", "add", "origin", c["repo"]],
+                    ["git", "fetch", "-q", "--depth", "1", "origin", c["commit"]],
+                    ["git", "checkout", "-q", "FETCH_HEAD"]):
+            subprocess.run(cmd, cwd=d, check=True)
+
+
+SUMMARY = [
+    ("Java", "select count(*) from files where kind='java'"),
+    ("XML", "select count(*) from files where kind='xml'"),
+    ("타입", "select count(*) from types"),
+    ("단위", "select count(*) from methods where is_unit"),
+    ("호출", "select count(*) from calls"),
+    ("EXT?", "select round(avg(case when recv_type like 'EXT?%' then 1.0 else 0 end), 3) from calls"),
+    ("FW·JDK 호출 비율", "select round(avg(case when recv_origin in ('FW','JDK') then 1.0 else 0 end), 3) from calls"),
+    ("외부(EXT) 호출 비율", "select round(avg(case when recv_origin = 'EXT' then 1.0 else 0 end), 3) from calls"),
+    ("COM(최상위)", "select count(*) from types where origin='COM' and \"outer\" is null and not is_anon"),
+    ("역할 어휘", "select count(*) from vocab_role"),
+    ("영역 깊이", "select value from run_info where key='area_depth'"),
+    ("영역 판정", "select value from run_info where key='area_how'"),
+    ("키 컨테이너", "select count(distinct type) from key_containers"),
+    ("값 연결 규칙(채택)", "select count(*) from link_rules where status='ADOPTED'"),
+    ("값 연결 행", "select count(*) from value_links"),
+    ("클래스↔XML", "select count(*) from class_xml_links"),
+    ("패턴 수", "select count(*) from p.sp_patterns"),
+    ("행위 패턴 수", "select count(*) from b.bp_patterns"),
+    ("행위 패턴 단위", "select count(*) from b.bp_units where bp_pattern is not null"),
+    ("공통 관심사", "select count(*) from b.bp_concerns where verdict='공통 관심사'"),
+    ("패턴(여러 영역)", "select count(*) from p.sp_patterns where scope='M'"),
+    ("클래스 모양 수", "select count(*) from p.sp_shapes"),
+]
+
+
+def _cmp(v, op, th):
+    return {">=": v >= th, "<=": v <= th, "==": v == th, ">": v > th, "<": v < th}[op]
+
+
+def _hashes(o):
+    h = json.load(open(os.path.join(o, "table_hashes.json"), encoding="utf-8"))
+    hp = json.load(open(os.path.join(o, "pattern", "table_hashes.json"), encoding="utf-8"))
+    h.update({"pattern." + k: v for k, v in hp.items()})
+    hb = json.load(open(os.path.join(o, "behavior", "table_hashes.json"), encoding="utf-8"))
+    h.update({"behavior." + k: v for k, v in hb.items()})
+    return h
+
+
+def run_all(cdir, out, only, jobs, base_cfg):
+    import duckdb
+    corpora = load("corpora.yaml")
+    checks = load("checks.yaml")
+    os.makedirs(out, exist_ok=True)
+    rows, summ, notes = [], {}, []
+    for c in corpora:
+        name = c["name"]
+        if only and name not in only:
+            continue
+        root = os.path.join(cdir, name)
+        if not os.path.isdir(root):
+            print("[%s] 코퍼스 없음(%s) - 건너뜀. fetch 하거나 압축을 풀어 두십시오." % (name, root))
+            continue
+        import copy
+        cfg = copy.deepcopy(base_cfg)
+        for k, v in (c.get("set") or {}).items():
+            sec, key = k.split(".", 1) if "." in k else ("fnd", k)
+            cfg[sec][key] = v
+        o1, o2 = os.path.join(out, name), os.path.join(out, name + "_rerun")
+        for o in (o1, o2):
+            shutil.rmtree(o, ignore_errors=True)
+        print("[%s] 1차 실행" % name, flush=True)
+        t0 = time.time()
+        try:
+            fnd_run(root, o1, cfg["fnd"], jobs=jobs, quiet=True)
+            sp_run(o1, cfg, quiet=True)
+            bp_run(o1, cfg, quiet=True)
+        except Exception as e:  # 한 코퍼스 실패가 전체를 멈추지 않게
+            rows.append((name, "G-RUN", "실행 오류", "gate", repr(e)[:200], "", "FAIL", ""))
+            continue
+        sec = time.time() - t0
+        print("[%s] 2차 실행(결정성)" % name, flush=True)
+        fnd_run(root, o2, cfg["fnd"], jobs=1, quiet=True)
+        sp_run(o2, cfg, quiet=True)
+        bp_run(o2, cfg, quiet=True)
+        h1, h2 = _hashes(o1), _hashes(o2)
+        diff = sorted(k for k in h1 if h1[k] != h2.get(k))
+        rows.append((name, "G0", "결정성: 2회 실행(병렬 %d / 단일) 기본·패턴·행위 표 해시 동일" % jobs, "gate",
+                     "동일" if not diff else "다름: " + ",".join(diff), "동일", "PASS" if not diff else "FAIL", ""))
+        shutil.rmtree(o2, ignore_errors=True)
+        con = duckdb.connect(os.path.join(o1, "fnd.duckdb"), read_only=True)
+        con.execute("ATTACH '%s' AS p (READ_ONLY)" % os.path.join(o1, "pattern", "pattern.duckdb").replace("\\", "/").replace("'", "''"))
+        con.execute("ATTACH '%s' AS b (READ_ONLY)" % os.path.join(o1, "behavior", "behavior.duckdb").replace("\\", "/").replace("'", "''"))
+        for ck in checks:
+            ap = ck.get("applies", "all")
+            if ap != "all" and name not in ap:
+                continue
+            try:
+                v = con.execute(ck["sql"]).fetchone()[0]
+            except Exception as e:
+                rows.append((name, ck["id"], ck["name"], ck["level"], "SQL 오류: %s" % str(e)[:120], "", "ERROR", ""))
+                continue
+            if ck["level"] == "info":
+                verdict, th = "INFO", ""
+            elif v is None:
+                verdict, th = "N/A(대상 없음)", "%s %s" % (ck["op"], ck["threshold"])
+            else:
+                verdict = "PASS" if _cmp(float(v), ck["op"], float(ck["threshold"])) else "FAIL"
+                th = "%s %s" % (ck["op"], ck["threshold"])
+            vs = "" if v is None else (("%.4f" % v) if isinstance(v, float) else str(v))
+            rows.append((name, ck["id"], ck["name"], ck["level"], vs, th, verdict, ck.get("note", "")))
+        s = {k: con.execute(q).fetchone()[0] for k, q in SUMMARY}
+        s["실행(초)"] = round(sec, 1)
+        summ[name] = s
+        con.close()
+    # 합성 정답 대조(어느 코드에도 맞추지 않은 가짜 프로젝트)
+    from .sp.verify import selftest
+    print("[selftest] 합성 정답 대조", flush=True)
+    try:
+        r = selftest(base_cfg, workdir=os.path.join(out, "_selftest"), quiet=True)
+        for k, nm, th in (("SP-1", "합성: 심은 패턴 구성원을 찾은 비율", 0.90), ("SP-2", "합성: 패턴 순도", 0.95),
+                          ("SP-7", "합성: 대표와 다른 줄 수·원문을 맞게 적은 비율", 0.90),
+                          ("SP-3", "합성: 빈칸을 같은 종류로 찾은 비율", 0.90)):
+            rows.append(("selftest", k, nm, "gate", "%.4f" % r[k], ">= %s" % th, "PASS" if r[k] >= th else "FAIL", ""))
+        for v, x in r["SP-1_by_variation"].items():
+            rows.append(("selftest", "SP-1:" + v, "합성: 변형 '%s' 찾은 비율" % v, "gate", "%.4f" % x, ">= 0.8",
+                         "PASS" if x >= 0.8 else "FAIL", ""))
+        summ["selftest"] = {}
+    except Exception as e:
+        rows.append(("selftest", "S-RUN", "selftest 실행", "gate", repr(e)[:200], "", "FAIL", ""))
+        summ["selftest"] = {}
+    from .bp.verify import selftest as bp_selftest
+    print("[selftest] 2단계 합성 정답 대조", flush=True)
+    try:
+        r = bp_selftest(base_cfg, workdir=os.path.join(out, "_bp_selftest"), quiet=True)
+        for k, nm, op, th in (("BP-1", "합성: 모양만 다른 변형의 같은 관용구 귀속", ">=", 0.85),
+                              ("BP-2", "합성: 순서만 바꾼 변형 분리", ">=", 0.90),
+                              ("BP-3a", "합성: 심은 공통 관심사 판정", ">=", 0.90),
+                              ("BP-3b", "합성: 업무 호출 오판정", "<=", 0.05),
+                              ("BP-5", "합성: 병합 후보 정밀도", ">=", 0.70)):
+            v = r[k]
+            if v is None:
+                rows.append(("selftest", k, nm, "gate", "후보 없음", "%s %s" % (op, th), "N/A(대상 없음)", ""))
+            else:
+                rows.append(("selftest", k, nm, "gate", "%.4f" % v, "%s %s" % (op, th),
+                             "PASS" if _cmp(v, op, th) else "FAIL", ""))
+    except Exception as e:
+        rows.append(("selftest", "B-RUN", "2단계 selftest 실행", "gate", repr(e)[:200], "", "FAIL", ""))
+    write_report(out, rows, summ, corpora)
+    return 0 if all(r[6] not in ("FAIL", "ERROR") for r in rows) else 1
+
+
+def write_report(out, rows, summ, corpora):
+    import csv
+    with open(os.path.join(out, "bench_results.csv"), "w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["corpus", "id", "check", "level", "value", "threshold", "verdict", "note"])
+        w.writerows(rows)
+    names = list(summ)
+    L = ["# 범용 테스트 결과(기본 + 1단계 패턴)\n"]
+    L.append("## 코퍼스\n")
+    L.append("| 이름 | 프레임워크 | 커밋 | 라이선스 |\n|---|---|---|---|")
+    for c in corpora:
+        if c["name"] in summ:
+            L.append("| %s | %s | `%s` | %s |" % (c["name"], c["framework"], c["commit"][:10], c["license"]))
+    L.append("\n## 판정 요약\n")
+    L.append("| 코퍼스 | gate 통과 | oracle 통과 | 실패 항목 |\n|---|---|---|---|")
+    for n in names:
+        rs = [r for r in rows if r[0] == n]
+        g = [r for r in rs if r[3] == "gate"]
+        o = [r for r in rs if r[3] == "oracle" and not r[6].startswith("N/A")]
+        fails = [r[1] for r in rs if r[6] in ("FAIL", "ERROR")]
+        L.append("| %s | %d/%d | %d/%d | %s |" % (n, sum(r[6] == "PASS" for r in g), len(g),
+                                               sum(r[6] == "PASS" for r in o), len(o), ", ".join(fails) or "-"))
+    L.append("\n## 점검 상세\n")
+    ids = []
+    for r in rows:
+        if r[1] not in ids:
+            ids.append(r[1])
+    L.append("| ID | 점검 | 기준 | " + " | ".join(names) + " |")
+    L.append("|---|---|---|" + "---|" * len(names))
+    for i in ids:
+        rs = {r[0]: r for r in rows if r[1] == i}
+        any_r = next(iter(rs.values()))
+        cells = []
+        for n in names:
+            r = rs.get(n)
+            cells.append("-" if r is None else ("%s %s" % (r[4], "" if r[6] == "INFO" else r[6])).strip())
+        L.append("| %s | %s | %s | %s |" % (i, any_r[2] + (" ※" if any_r[7] else ""), any_r[5], " | ".join(cells)))
+    nts = sorted({(r[1], r[7]) for r in rows if r[7]})
+    for i, n in nts:
+        L.append("\n※ %s: %s" % (i, n))
+    L.append("\n## 코퍼스 비교\n")
+    L.append("| 항목 | " + " | ".join(names) + " |")
+    L.append("|---|" + "---|" * len(names))
+    for k in [k for k, _ in SUMMARY] + ["실행(초)"]:
+        L.append("| %s | %s |" % (k, " | ".join(str(summ[n].get(k, "-")) for n in names)))
+    p = os.path.join(out, "bench_report.md")
+    with open(p, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(L) + "\n")
+    i0 = next(i for i, x in enumerate(L) if "## 판정 요약" in x)
+    i1 = next(i for i, x in enumerate(L) if "## 점검 상세" in x)
+    print("\n".join(L[i0:i1]))
+    print("보고서: %s" % p)

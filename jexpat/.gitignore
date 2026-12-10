@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+*.egg-info/
+wheelhouse/
+jexpat_out/
+out/
+bench_out*/
+bench_corpora/

@@ -1,0 +1,149 @@
+"""설정: 단계별 구역(fnd, pattern …) + config.yaml + --set 덮어쓰기.
+
+- config.yaml은 단계 이름을 구역으로 쓴다(fnd:, pattern:). 구역 없이 적은 키는 fnd로 본다(0.1 호환).
+- --set은 'pattern.min_members=3' 형식. 점이 없으면 fnd 키로 본다.
+"""
+import copy
+
+import yaml
+
+TOOL_VERSION = "0.3.0"
+SCHEMA_VERSION = "fnd-1.1"
+
+FND = {
+    # 수집(자바 빌드 표준 관례: src/test, *Test.java)
+    "exclude_dirs": ["target", "build", "out", "bin", "classes", "node_modules", ".git", ".svn", ".idea",
+                     ".gradle", ".settings"],
+    "test_dirs": ["test", "tests"],
+    "test_file_globs": ["*Test.java", "*Tests.java", "*IT.java", "*TestCase.java"],
+    "exclude_globs": [],
+    "xml_exts": [".xml"],
+    "fallback_encoding": "cp949",
+    # 소속
+    "jdk_prefixes": ["java.", "javax.", "jdk.", "sun.", "com.sun.", "org.w3c.dom.", "org.xml.sax.",
+                     "org.ietf.", "org.omg."],
+    "com_top": 0.05,
+    "com_min_fanin": 2,
+    "wrapper_max_stmts": 3,
+    # 값 연결
+    "min_match": 0.8,
+    "min_values": 20,
+    "max_contexts": 50,
+    "min_value_len": 3,
+    "near_miss_match": 0.5,
+    "near_miss_min_values": 5,
+    # 역할
+    "role_min_share": 0.01,
+    "role_min_count": 2,
+    "rule_min_support": 0.02,
+    "rule_min_count": 5,
+    "rule_min_conf": 0.8,
+    # 동사
+    "verb_top": 30,
+    "suffix_top": 20,
+    # 키 상자: 첫 인자가 문자열 값인 호출 비율, 최소 호출 수, 읽기/쓰기 구분(반환값 사용 여부)
+    "key_literal_ratio": 0.9,
+    "key_min_calls": 20,
+    # 업무영역: 공유 근거 기반 모듈성
+    "area_prefix_share": 0.95,
+    "area_group_max": 30,
+    "area_bootstrap": 30,
+    "area_stable": 0.8,
+    "area_min_distinct": 5,
+    # 기타
+    "long_method_stmts": 200,
+    "seed": 20261205,
+    "sample_top": 50,
+    "sample_random": 50,
+    "link_sample": 50,
+}
+
+PATTERN = {
+    "trivial_min_stmts": 3,
+    "min_members": 5,
+    "min_areas": 2,
+    "num_perm": 128,
+    "lsh_threshold": 0.5,
+    "apted_max": 0.2,
+    "max_lines": 2000,
+    "max_pairs": 200000,
+    "required_ratio": 0.9,
+    "s_min": 0.5,
+    "h_max": 2,
+    "generated_size": 30,
+    "generated_identical": 0.95,
+    "rule_min_cover": 0.5,
+    "fp_sample": 1000,
+    "id_inherit_min": 0.5,
+    "catalog_top": 200,
+    "examples": 3,
+    "seed": 20261205,
+}
+
+BEHAVIOR = {
+    "min_events": 3,
+    "cc_min_share": 0.2,
+    "cc_min_third": 0.15,
+    "cc_stmt_min": 0.9,
+    "cc_local_max": 0.1,
+    "num_perm": 128,
+    "lsh_threshold": 0.5,
+    "apted_max": 0.2,
+    "max_lines": 2000,
+    "max_pairs": 200000,
+    "required_ratio": 0.8,
+    "min_members": 5,
+    "rule_min_cover": 0.5,
+    "merge_share": 0.8,
+    "split_top": 0.1,
+    "id_inherit_min": 0.5,
+    "examples": 3,
+    "seed": 20261205,
+}
+
+DEFAULTS = {"fnd": FND, "pattern": PATTERN, "behavior": BEHAVIOR}
+
+
+def _coerce(old, s):
+    if isinstance(old, bool):
+        return s.lower() in ("1", "true", "yes", "y")
+    if isinstance(old, int):
+        return int(s)
+    if isinstance(old, float):
+        return float(s)
+    if isinstance(old, list):
+        return [x.strip() for x in s.split(",") if x.strip()]
+    return s
+
+
+def load(path=None, overrides=None):
+    cfg = copy.deepcopy(DEFAULTS)
+    if path:
+        with open(path, encoding="utf-8") as fh:
+            user = yaml.safe_load(fh) or {}
+        for k, v in user.items():
+            if k in cfg and isinstance(v, dict):
+                for kk, vv in v.items():
+                    if kk not in cfg[k]:
+                        raise SystemExit("config: '%s' 구역에 알 수 없는 키 '%s'" % (k, kk))
+                    cfg[k][kk] = vv
+            elif k in cfg["fnd"]:
+                cfg["fnd"][k] = v
+            else:
+                raise SystemExit("config: 알 수 없는 키 '%s'" % k)
+    for kv in overrides or []:
+        if "=" not in kv:
+            raise SystemExit("--set 형식은 구역.키=값 입니다: %s" % kv)
+        k, v = kv.split("=", 1)
+        k = k.strip()
+        sec, key = k.split(".", 1) if "." in k else ("fnd", k)
+        if sec not in cfg or key not in cfg[sec]:
+            raise SystemExit("--set: 알 수 없는 키 '%s'" % k)
+        cfg[sec][key] = _coerce(cfg[sec][key], v.strip())
+    return cfg
+
+
+def dump_default(path):
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("# jexpat 설정. 단계별 구역(fnd, pattern). 값은 단계 계획 기본값이다.\n")
+        yaml.safe_dump(DEFAULTS, fh, allow_unicode=True, sort_keys=False)

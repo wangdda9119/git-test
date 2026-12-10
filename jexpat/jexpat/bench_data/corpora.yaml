@@ -1,0 +1,26 @@
+# 범용 테스트 코퍼스. 커밋을 고정해 누가 언제 돌려도 같은 입력이 되게 한다.
+# set: 이 코퍼스에만 적용할 설정 덮어쓰기(없으면 기본값).
+- name: egov
+  framework: eGovFrame 공통컴포넌트 (Spring MVC + MyBatis, 문자열 쿼리 ID 방식)
+  license: Apache-2.0
+  repo: https://github.com/eGovFramework/egovframe-common-components.git
+  commit: 01b04a2df7fc27b8e8db5d6fd5eef54ab87d0f3b
+  set: {}
+- name: mall
+  framework: Spring Boot 3 + MyBatis (Mapper 인터페이스 방식, MyBatis Generator 생성 코드 다수)
+  license: Apache-2.0
+  repo: https://github.com/macrozheng/mall.git
+  commit: dcaa93b3150352e5044708d7211b5bed0af4509f
+  set: {}
+- name: ruoyi
+  framework: Spring Boot + MyBatis (Mapper 인터페이스, 수기 매퍼 XML)
+  license: MIT
+  repo: https://github.com/yangzongzhuan/RuoYi-Vue.git
+  commit: 2425b100574f22cdea5713cdcdccbafba89b1268
+  set: {}
+- name: petclinic
+  framework: Spring Boot + JPA (XML 설정 없음, 어노테이션 방식)
+  license: Apache-2.0
+  repo: https://github.com/spring-projects/spring-petclinic.git
+  commit: 1a87d2987d2cb7bd4247859db286b068cad1c40c
+  set: {}
