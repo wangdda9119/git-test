@@ -1,14 +1,42 @@
-"""3단계 연계 패턴(예정) — 아직 구현하지 않았다. 자리만 잡아 두어 CLI·all 실행 순서가 정해져 있다."""
+"""3단계 연계 패턴: 진입 메서드에서 부르는 메서드·XML을 따라간 줄기, 같은 모양의 줄기 묶음, 작업 묶음, 영향 범위."""
+import os
+
 NAME = "link"
-TITLE = "3단계 연계 패턴(예정)"
-READY = False
+TITLE = "3단계 연계 패턴: 줄기(메서드→메서드→XML), 연계 패턴, 작업 묶음, 영향 범위"
+READY = True
 ORDER = 30
 
 
-def add_commands(sub, common):
-    r = sub.add_parser("run", parents=[common], help="(미구현)")
-    r.set_defaults(func=lambda a, cfg: print("'%s' 단계는 아직 구현되지 않았습니다." % NAME) or 2)
+def _run(a, cfg):
+    if getattr(a, "root", None):
+        from ..pipeline import run as fnd_run
+        fnd_run(a.root, a.out, cfg["fnd"], jobs=max(1, a.jobs), quiet=a.quiet)
+    from ..lp.run import run
+    _, M = run(a.out, cfg, quiet=a.quiet)
+    for m in M:
+        print("%-7s %-52s %-28s %s" % (m[0], m[1], m[2], m[4]))
+    print("산출 폴더: %s" % os.path.abspath(os.path.join(a.out, "link")))
 
 
 def run_all(root, out, cfg, a):
-    pass
+    from ..lp.run import run
+    run(out, cfg, quiet=a.quiet)
+
+
+def _selftest(a, cfg):
+    from ..lp.verify import selftest
+    r = selftest(cfg, workdir=a.keep, quiet=a.quiet, seed=a.seed)
+    print(r["report_text"])
+    return 0 if r["pass"] else 1
+
+
+def add_commands(sub, common):
+    r = sub.add_parser("run", parents=[common], help="연계 패턴 추출 (소스 폴더를 주면 기본 단계부터 돌린다)")
+    r.add_argument("root", nargs="?", help="소스 루트 폴더. 생략하면 OUT에 있는 기본 단계 결과를 쓴다(1·2단계 결과가 있으면 함께 적는다)")
+    r.add_argument("-o", "--out", default="jexpat_out")
+    r.add_argument("-j", "--jobs", type=int, default=1)
+    r.set_defaults(func=_run)
+    st = sub.add_parser("selftest", parents=[common], help="정답을 아는 합성 코드로 확인(LP-1~4)")
+    st.add_argument("--keep", help="합성 코드·결과를 지우지 않고 이 폴더에 남긴다")
+    st.add_argument("--seed", type=int)
+    st.set_defaults(func=_selftest)

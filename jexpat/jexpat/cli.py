@@ -6,6 +6,8 @@
   jexpat pattern selftest               합성 정답으로 정확도 확인
   jexpat behavior run [소스] -o OUT     2단계 행위 패턴(소스를 주면 기본·1단계부터)
   jexpat behavior selftest              2단계 합성 정답 확인
+  jexpat link run [소스] -o OUT         3단계 연계 패턴(소스를 주면 기본 단계부터. 1·2단계 결과가 있으면 함께 적음)
+  jexpat link selftest                  3단계 합성 정답 확인
   jexpat all 소스 -o OUT                구현된 단계를 순서대로 전부
   jexpat bench fetch|run                공개 코드로 범용 테스트
   jexpat config init [경로]             기본 설정 파일 작성
@@ -44,7 +46,8 @@ def _all(a, cfg):
         done.append(s.NAME)
     print("실행한 단계: %s\n산출 폴더: %s" % (", ".join(done), os.path.abspath(a.out)))
     print("보고서: %s" % ", ".join(os.path.join(a.out, *x) for x in (("report.md",), ("pattern", "report.md"),
-                                                                    ("behavior", "report.md"))))
+                                                                    ("behavior", "report.md"),
+                                                                    ("link", "report.md"))))
 
 
 def _bench(a, cfg):

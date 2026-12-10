@@ -18,6 +18,7 @@ import yaml
 from .pipeline import run as fnd_run
 from .sp.run import run as sp_run
 from .bp.run import run as bp_run
+from .lp.run import run as lp_run
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench_data")
 
@@ -65,6 +66,12 @@ SUMMARY = [
     ("행위 패턴 수", "select count(*) from b.bp_patterns"),
     ("행위 패턴 단위", "select count(*) from b.bp_units where bp_pattern is not null"),
     ("공통 관심사", "select count(*) from b.bp_concerns where verdict='공통 관심사'"),
+    ("연계: 진입점(줄기)", "select count(*) from l.lp_chains"),
+    ("연계 패턴 수", "select count(*) from l.lp_patterns"),
+    ("연계 패턴에 든 줄기", "select count(*) from l.lp_chains where lp_pattern is not null"),
+    ("작업 묶음(줄기 2개 이상)", "select count(*) from l.lp_work_units where chains >= 2"),
+    ("값 연결 문맥 자원/키", "select sum(case when verdict='자원 지정' then 1 else 0 end) || '/' || "
+                         "sum(case when verdict like '키 접근%' then 1 else 0 end) from l.lp_link_contexts"),
     ("패턴(여러 영역)", "select count(*) from p.sp_patterns where scope='M'"),
     ("클래스 모양 수", "select count(*) from p.sp_shapes"),
 ]
@@ -80,6 +87,8 @@ def _hashes(o):
     h.update({"pattern." + k: v for k, v in hp.items()})
     hb = json.load(open(os.path.join(o, "behavior", "table_hashes.json"), encoding="utf-8"))
     h.update({"behavior." + k: v for k, v in hb.items()})
+    hl = json.load(open(os.path.join(o, "link", "table_hashes.json"), encoding="utf-8"))
+    h.update({"link." + k: v for k, v in hl.items()})
     return h
 
 
@@ -111,6 +120,7 @@ def run_all(cdir, out, only, jobs, base_cfg):
             fnd_run(root, o1, cfg["fnd"], jobs=jobs, quiet=True)
             sp_run(o1, cfg, quiet=True)
             bp_run(o1, cfg, quiet=True)
+            lp_run(o1, cfg, quiet=True)
         except Exception as e:  # 한 코퍼스 실패가 전체를 멈추지 않게
             rows.append((name, "G-RUN", "실행 오류", "gate", repr(e)[:200], "", "FAIL", ""))
             continue
@@ -119,14 +129,16 @@ def run_all(cdir, out, only, jobs, base_cfg):
         fnd_run(root, o2, cfg["fnd"], jobs=1, quiet=True)
         sp_run(o2, cfg, quiet=True)
         bp_run(o2, cfg, quiet=True)
+        lp_run(o2, cfg, quiet=True)
         h1, h2 = _hashes(o1), _hashes(o2)
         diff = sorted(k for k in h1 if h1[k] != h2.get(k))
-        rows.append((name, "G0", "결정성: 2회 실행(병렬 %d / 단일) 기본·패턴·행위 표 해시 동일" % jobs, "gate",
+        rows.append((name, "G0", "결정성: 2회 실행(병렬 %d / 단일) 기본·패턴·행위·연계 표 해시 동일" % jobs, "gate",
                      "동일" if not diff else "다름: " + ",".join(diff), "동일", "PASS" if not diff else "FAIL", ""))
         shutil.rmtree(o2, ignore_errors=True)
         con = duckdb.connect(os.path.join(o1, "fnd.duckdb"), read_only=True)
         con.execute("ATTACH '%s' AS p (READ_ONLY)" % os.path.join(o1, "pattern", "pattern.duckdb").replace("\\", "/").replace("'", "''"))
         con.execute("ATTACH '%s' AS b (READ_ONLY)" % os.path.join(o1, "behavior", "behavior.duckdb").replace("\\", "/").replace("'", "''"))
+        con.execute("ATTACH '%s' AS l (READ_ONLY)" % os.path.join(o1, "link", "link.duckdb").replace("\\", "/").replace("'", "''"))
         for ck in checks:
             ap = ck.get("applies", "all")
             if ap != "all" and name not in ap:
@@ -183,6 +195,19 @@ def run_all(cdir, out, only, jobs, base_cfg):
                              "PASS" if _cmp(v, op, th) else "FAIL", ""))
     except Exception as e:
         rows.append(("selftest", "B-RUN", "2단계 selftest 실행", "gate", repr(e)[:200], "", "FAIL", ""))
+    from .lp.verify import selftest as lp_selftest
+    print("[selftest] 3단계 합성 정답 대조", flush=True)
+    try:
+        r = lp_selftest(base_cfg, workdir=os.path.join(out, "_lp_selftest"), quiet=True)
+        for k, nm, op, th in (("LP-1", "합성: 줄기 정확도", ">=", 0.90),
+                              ("LP-2", "합성: 키 접근 XML 섞임", "<=", 0.05),
+                              ("LP-3r", "합성: 같은 가족 같은 연계 패턴", ">=", 0.90),
+                              ("LP-3p", "합성: 연계 패턴 순도", ">=", 0.95),
+                              ("LP-4", "합성: 작업 묶음 일치", ">=", 0.95)):
+            rows.append(("selftest", k, nm, "gate", "%.4f" % r[k], "%s %s" % (op, th),
+                         "PASS" if _cmp(r[k], op, th) else "FAIL", ""))
+    except Exception as e:
+        rows.append(("selftest", "L-RUN", "3단계 selftest 실행", "gate", repr(e)[:200], "", "FAIL", ""))
     write_report(out, rows, summ, corpora)
     return 0 if all(r[6] not in ("FAIL", "ERROR") for r in rows) else 1
 
@@ -194,7 +219,7 @@ def write_report(out, rows, summ, corpora):
         w.writerow(["corpus", "id", "check", "level", "value", "threshold", "verdict", "note"])
         w.writerows(rows)
     names = list(summ)
-    L = ["# 범용 테스트 결과(기본 + 1단계 패턴)\n"]
+    L = ["# 범용 테스트 결과(기본 + 1·2·3단계)\n"]
     L.append("## 코퍼스\n")
     L.append("| 이름 | 프레임워크 | 커밋 | 라이선스 |\n|---|---|---|---|")
     for c in corpora:

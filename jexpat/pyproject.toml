@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jexpat"
-version = "0.3.1"
+version = "0.4.0"
 description = "Java 소스 AS-IS 분석 도구 - 기본(fnd)·1단계 구조 패턴(pattern)·2단계 행위 패턴(behavior) CLI"
 requires-python = ">=3.9"
 dependencies = [
@@ -22,7 +22,7 @@ dependencies = [
 jexpat = "jexpat.cli:main"
 
 [tool.setuptools]
-packages = ["jexpat", "jexpat.sp", "jexpat.bp", "jexpat.stages"]
+packages = ["jexpat", "jexpat.sp", "jexpat.bp", "jexpat.lp", "jexpat.stages"]
 
 [tool.setuptools.package-data]
 jexpat = ["bench_data/*.yaml"]

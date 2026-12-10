@@ -7,7 +7,7 @@ import copy
 
 import yaml
 
-TOOL_VERSION = "0.3.1"
+TOOL_VERSION = "0.4.0"
 SCHEMA_VERSION = "fnd-1.1"
 
 FND = {
@@ -108,7 +108,18 @@ BEHAVIOR = {
     "seed": 20261205,
 }
 
-DEFAULTS = {"fnd": FND, "pattern": PATTERN, "behavior": BEHAVIOR}
+LINK = {
+    "resource_diversity": 0.5,
+    "min_sites": 3,
+    "share_min_areas": 2,
+    "max_depth": 8,
+    "max_methods": 500,
+    "min_members": 5,
+    "examples": 3,
+    "seed": 20261210,
+}
+
+DEFAULTS = {"fnd": FND, "pattern": PATTERN, "behavior": BEHAVIOR, "link": LINK}
 
 
 def _coerce(old, s):
