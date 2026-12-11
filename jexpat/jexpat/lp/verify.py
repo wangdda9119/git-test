@@ -3,6 +3,7 @@ LP-1 줄기 정확도: 정답 거래의 줄기가 정답 클래스·XML과 같�
 LP-2 키 접근 배제: 항목 이름 정의 XML이 줄기에 섞인 비율
 LP-3 패턴 묶기: 같은 가족 줄기가 같은 연계 패턴에 든 비율 / 패턴 안에 다른 가족이 섞이지 않은 비율 / 가족마다 다른 패턴
 LP-4 작업 묶음: 거래 두 개씩 짝지어, 같은 모듈이면 같은 묶음·다른 모듈이면 다른 묶음인 비율
+LP-6 진입점 근거·화면: 화면 연결 정밀도·재현율, 근거 없게 심은 메서드의 '근거 없음' 표시, 근거 있는 진입점의 오표시
 """
 import hashlib
 import json
@@ -21,11 +22,13 @@ def verify(out, manifest_path):
     truth = json.loads(data)
     con = duckdb.connect(os.path.join(out, "link", "link.duckdb"), read_only=True)
     rows = {}
-    for eu, et, lp, wu, cls, xs, com in con.execute(
-            "select entry_unit, entry_type, lp_pattern, work_unit, classes, xml_files, com_classes from lp_chains").fetchall():
+    for eu, et, lp, wu, cls, xs, com, ev, scr in con.execute(
+            "select entry_unit, entry_type, lp_pattern, work_unit, classes, xml_files, com_classes, evidence, screens "
+            "from lp_chains").fetchall():
         name = eu.rsplit("#", 1)[-1].split("(")[0]
         rows[(et, name)] = {"lp": lp, "wu": wu, "classes": set(filter(None, (cls or "").split("; "))) | set(
-            filter(None, (com or "").split("; "))), "xml": set(filter(None, (xs or "").split("; ")))}
+            filter(None, (com or "").split("; "))), "xml": set(filter(None, (xs or "").split("; "))),
+            "ev": ev or "", "screens": set(filter(None, (scr or "").split("; ")))}
     con.close()
     shared = set(truth["shared_classes"])
     E = truth["entries"]
@@ -85,8 +88,22 @@ def verify(out, manifest_path):
                 diff_n += 1
                 diff_ok += not got
     lp4 = ok4 / max(pairs, 1)
-    res = {"pass": lp1 >= 0.9 and lp2 <= 0.05 and lp3r >= 0.9 and lp3p >= 0.95 and distinct and lp4 >= 0.95,
-           "LP-1": lp1, "LP-2": lp2, "LP-3r": lp3r, "LP-3p": lp3p, "LP-4": lp4}
+    # LP-6 진입점 근거·화면
+    want = {((e["type_fqn"], e["method"]), f) for e in E for f in e.get("screens", [])}
+    dead = truth.get("dead", [])
+    known = [(e["type_fqn"], e["method"]) for e in E] + [(d["type_fqn"], d["method"]) for d in dead]
+    got = {(k, f) for k in known if k in rows for f in rows[k]["screens"]}
+    s_tp = len(want & got)
+    lp6p = s_tp / len(got) if got else None
+    lp6r = s_tp / len(want) if want else None
+    dead_ok = sum(1 for d in dead if rows.get((d["type_fqn"], d["method"]), {}).get("ev") == "근거 없음")
+    live_bad = sum(1 for e in E if rows.get((e["type_fqn"], e["method"]), {}).get("ev") == "근거 없음")
+    lp6d = dead_ok / len(dead) if dead else None
+    lp6l = live_bad / len(E)
+    ok6 = (lp6p is None or lp6p >= 0.95) and (lp6r is None or lp6r >= 0.9) and (lp6d is None or lp6d >= 0.9) and lp6l <= 0.05
+    res = {"pass": ok6 and lp1 >= 0.9 and lp2 <= 0.05 and lp3r >= 0.9 and lp3p >= 0.95 and distinct and lp4 >= 0.95,
+           "LP-1": lp1, "LP-2": lp2, "LP-3r": lp3r, "LP-3p": lp3p, "LP-4": lp4,
+           "LP-6p": lp6p, "LP-6r": lp6r, "LP-6d": lp6d, "LP-6l": lp6l}
     pf = lambda ok: "PASS" if ok else "FAIL"
     L = ["# 3단계 selftest (합성 정답 대조)\n", "| ID | 항목 | 값 | 기준 | 판정 |", "|---|---|---|---|---|"]
     L.append("| LP-1 | 거래 줄기가 정답 클래스·XML과 같은 비율 | %.3f (%d/%d) | ≥ 0.90 | %s |" % (lp1, ok1, len(E), pf(lp1 >= 0.9)))
@@ -97,6 +114,15 @@ def verify(out, manifest_path):
     L.append("| LP-4 | 거래 짝: 같은 모듈↔같은 작업 묶음 일치 비율 | %.3f (%d/%d) | ≥ 0.95 | %s |" % (lp4, ok4, pairs, pf(lp4 >= 0.95)))
     L.append("| LP-4(같은 모듈) | 같은 모듈 짝이 같은 묶음 | %d/%d | - | INFO |" % (same_ok, same_n))
     L.append("| LP-4(다른 모듈) | 다른 모듈 짝이 다른 묶음 | %d/%d | - | INFO |" % (diff_ok, diff_n))
+    f3 = lambda v: "-" if v is None else "%.3f" % v
+    L.append("| LP-6a | 화면 연결 정밀도(찾은 화면→진입점 중 정답) | %s (%d/%d) | ≥ 0.95 | %s |" % (
+        f3(lp6p), s_tp, len(got), pf(lp6p is None or lp6p >= 0.95)))
+    L.append("| LP-6b | 화면 연결 재현율(심은 화면→진입점 중 찾은 것) | %s (%d/%d) | ≥ 0.90 | %s |" % (
+        f3(lp6r), s_tp, len(want), pf(lp6r is None or lp6r >= 0.9)))
+    L.append("| LP-6c | 근거 없게 심은 메서드를 '근거 없음'으로 적은 비율 | %s (%d/%d) | ≥ 0.90 | %s |" % (
+        f3(lp6d), dead_ok, len(dead), pf(lp6d is None or lp6d >= 0.9)))
+    L.append("| LP-6d | 근거를 심은 진입점을 '근거 없음'으로 잘못 적은 비율 | %.3f (%d/%d) | ≤ 0.05 | %s |" % (
+        lp6l, live_bad, len(E), pf(lp6l <= 0.05)))
     L.append("| 참고 | 공용 코드 조회 XML이 든 줄기 | %d/%d | - | INFO |" % (
         sum(1 for e in E if rows.get((e["type_fqn"], e["method"])) and set(truth.get("shared_xml", [])) & rows[(e["type_fqn"], e["method"])]["xml"]), len(E)))
     L.append("| 참고 | 정답표 봉인 해시 일치 | %s | 일치 | %s |" % (sealed, "PASS" if sealed else "확인 불가" if sealed is None else "FAIL"))

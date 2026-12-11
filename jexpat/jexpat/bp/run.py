@@ -448,7 +448,7 @@ def run(out, cfg, quiet=False):
         ("BP-d", "반복 덩어리 / 갈래로 나뉜 관용구 / 복사 의심", "%d / %d / %d" % (
             len(blocks), sum(1 for p in pats if p["branch"]), sum(1 for p in pats if p["kind"] == "복사 의심")), "보고", "INFO"),
         ("BP-1~3,5,8", "합성 정답 대조(행위 동일 귀속·순서 구분·공통 관심사·병합 정밀도·갈래 구분)", "jexpat behavior selftest", "별도", "별도"),
-        ("BP-7", "사람 판정(상위 20개 관용구가 업무 흐름으로 의미 있는가)", "검수에서", "≥ 70%", "PENDING"),
+        ("BP-7", "사람 판정(상위 20개 관용구가 업무 흐름으로 의미 있는가)", "behavior/review_bp7.csv", "≥ 70%", "PENDING"),
     ]
     T["bp_metrics"] = M
     T["bp_run_info"] = [("tool_version", C.TOOL_VERSION), ("root", root),
@@ -468,5 +468,7 @@ def run(out, cfg, quiet=False):
                   fh, ensure_ascii=False, indent=1)
     from .report import write_report
     rp = write_report(bdir, T, pats, units, bcfg)
+    from ..review import write_bp7
+    write_bp7(bdir, pats, T)
     log("완료: %.1fs  보고서: %s" % (time.time() - t0, rp))
     return T, M

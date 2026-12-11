@@ -70,6 +70,8 @@ SUMMARY = [
     ("연계 패턴 수", "select count(*) from l.lp_patterns"),
     ("연계 패턴에 든 줄기", "select count(*) from l.lp_chains where lp_pattern is not null"),
     ("작업 묶음(줄기 2개 이상)", "select count(*) from l.lp_work_units where chains >= 2"),
+    ("진입점 근거 없음", "select count(*) from l.lp_chains where evidence = '근거 없음'"),
+    ("화면과 이어진 진입점", "select count(*) from l.lp_chains where screens is not null and screens <> ''"),
     ("값 연결 문맥 자원/키", "select sum(case when verdict='자원 지정' then 1 else 0 end) || '/' || "
                          "sum(case when verdict like '키 접근%' then 1 else 0 end) from l.lp_link_contexts"),
     ("패턴(여러 영역)", "select count(*) from p.sp_patterns where scope='M'"),
@@ -203,7 +205,14 @@ def run_all(cdir, out, only, jobs, base_cfg):
                               ("LP-2", "합성: 키 접근 XML 섞임", "<=", 0.05),
                               ("LP-3r", "합성: 같은 가족 같은 연계 패턴", ">=", 0.90),
                               ("LP-3p", "합성: 연계 패턴 순도", ">=", 0.95),
-                              ("LP-4", "합성: 작업 묶음 일치", ">=", 0.95)):
+                              ("LP-4", "합성: 작업 묶음 일치", ">=", 0.95),
+                              ("LP-6p", "합성: 화면 연결 정밀도", ">=", 0.95),
+                              ("LP-6r", "합성: 화면 연결 재현율", ">=", 0.90),
+                              ("LP-6d", "합성: 근거 없는 메서드 표시", ">=", 0.90),
+                              ("LP-6l", "합성: 근거 있는 진입점 오표시", "<=", 0.05)):
+            if r[k] is None:
+                rows.append(("selftest", k, nm, "gate", "대상 없음", "%s %s" % (op, th), "N/A(대상 없음)", ""))
+                continue
             rows.append(("selftest", k, nm, "gate", "%.4f" % r[k], "%s %s" % (op, th),
                          "PASS" if _cmp(r[k], op, th) else "FAIL", ""))
     except Exception as e:

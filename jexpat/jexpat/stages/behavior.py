@@ -32,6 +32,13 @@ def _selftest(a, cfg):
     return 0 if r["pass"] else 1
 
 
+def _review(a, cfg):
+    from ..review import score
+    L, _ = score(a.files)
+    print("\n".join(L))
+    print("계획서의 BP-7 기준: 예 비율 ≥ 70%")
+
+
 def add_commands(sub, common):
     r = sub.add_parser("run", parents=[common], help="행위 패턴 추출 (소스 폴더를 주면 기본·1단계부터 돌린다)")
     r.add_argument("root", nargs="?", help="소스 루트 폴더. 생략하면 OUT에 있는 기본·1단계 결과를 쓴다")
@@ -42,3 +49,6 @@ def add_commands(sub, common):
     st.add_argument("--keep", help="합성 코드·결과를 지우지 않고 이 폴더에 남긴다")
     st.add_argument("--seed", type=int)
     st.set_defaults(func=_selftest)
+    rv = sub.add_parser("review-score", parents=[common], help="채운 검수표(review_bp7.csv) 점수. 두 개 주면 일치도도")
+    rv.add_argument("files", nargs="+")
+    rv.set_defaults(func=_review)

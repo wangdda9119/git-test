@@ -7,7 +7,7 @@ import copy
 
 import yaml
 
-TOOL_VERSION = "0.4.0"
+TOOL_VERSION = "0.4.1"
 SCHEMA_VERSION = "fnd-1.1"
 
 FND = {
@@ -112,6 +112,9 @@ LINK = {
     "resource_diversity": 0.5,
     "min_sites": 3,
     "share_min_areas": 2,
+    "screen_min_len": 4,
+    "screen_max_entries": 3,
+    "screen_max_bytes": 2000000,
     "max_depth": 8,
     "max_methods": 500,
     "min_members": 5,

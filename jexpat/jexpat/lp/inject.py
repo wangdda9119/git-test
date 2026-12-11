@@ -8,6 +8,8 @@
 - 모든 거래가 여러 영역에서 함께 쓰는 Util을 부르고, 모든 Dao가 공용 코드 조회 XML(CodeSql.xml)을 쓴다
   → 작업 묶음을 잇는 데 쓰이면 안 됨(공유 자원).
 - 모든 Dao가 항목 이름(FIELD_k, 몇 개를 되풀이)으로 값을 꺼낸다. 항목 이름은 공용 항목 정의 XML에 있다 → 키 접근으로 보고 잇지 않아야 함.
+- 진입점 근거·화면(LP-6): F1·F2 진입 메서드에 지어낸 @Route(클래스 경로 + 메서드 경로)를 달고, 화면(JSP)에서 앞 거래 2개의 주소를 부른다.
+  F3은 첫 Job 이름을 화면(JS)에서 부른다. 없는 주소·이름도 하나씩 섞는다. 모듈마다 아무도 부르지 않고 근거도 없는 메서드를 하나 둔다.
 - 정답표는 코퍼스 폴더 밖에 쓴다(도구는 읽지 않는다).
 """
 import hashlib
@@ -35,8 +37,10 @@ class Gen:
         self.qno += 1
         return "Q_%s_%04d" % (area.upper(), self.qno)
 
-    def java(self, area, cls, body, kind="class", extra_imports=(), ext=""):
+    def java(self, area, cls, body, kind="class", extra_imports=(), ext="", pre=None):
         src = ["package %s.%s;" % (PKG, area), ""] + IMPORTS + list(extra_imports) + [""]
+        if pre:
+            src.append(pre)
         src.append("public %s %s%s {" % (kind, cls, ext))
         src += body
         src.append("}")
@@ -93,9 +97,10 @@ def module(g, fam, mno, area, truth):
         ci = g.java(area, w + "SvcImpl", ["    private %sDao dao;" % w] + impl, ext=" implements %sSvc" % w)
         ctl = []
         for t in tx:
-            ctl += ["    public Object handle%s(Bag in) {" % t.capitalize(), _util_call(),
+            ctl += ['    @Route("/%s.act")' % t, "    public Object handle%s(Bag in) {" % t.capitalize(), _util_call(),
                     "        return svc.%s(in);" % t, "    }"]
-        cc = g.java(area, w + "Ctl", ["    private %sSvc svc;" % w] + ctl, extra_imports=imp)
+        cc = g.java(area, w + "Ctl", ["    private %sSvc svc;" % w] + ctl, extra_imports=imp + ["import ext.lib.Route;"],
+                    pre='@Route("/%s/%s")' % (area, w.lower()))
         classes = [cc, cs, ci, cd]
         xmls = [x]
         entries = [(cc, "handle%s" % t.capitalize()) for t in tx]
@@ -113,9 +118,10 @@ def module(g, fam, mno, area, truth):
         cb = g.java(area, w + "Biz", ["    private %sReadDao rd;" % w, "    private %sWriteDao wd;" % w] + biz)
         ctl = []
         for t in tx:
-            ctl += ["    public Object handle%s(Bag in) {" % t.capitalize(), _util_call(),
+            ctl += ['    @Route("/%s.act")' % t, "    public Object handle%s(Bag in) {" % t.capitalize(), _util_call(),
                     "        return biz.%s(in);" % t, "    }"]
-        cc = g.java(area, w + "Ctl", ["    private %sBiz biz;" % w] + ctl, extra_imports=imp)
+        cc = g.java(area, w + "Ctl", ["    private %sBiz biz;" % w] + ctl, extra_imports=imp + ["import ext.lib.Route;"],
+                    pre='@Route("/%s/%s")' % (area, w.lower()))
         classes = [cc, cb, d1, d2]
         xmls = [x1, x2]
         entries = [(cc, "handle%s" % t.capitalize()) for t in tx]
@@ -134,6 +140,24 @@ def module(g, fam, mno, area, truth):
             g.files[dx] = "<?xml version=\"1.0\"?>\n<job>\n  <class>%s</class>\n</job>\n" % cj
             classes.append(cj)
             entries.append((cj, "execute", dx))
+    # 화면: 거래 3개 중 앞 2개만 화면에서 부른다(셋째는 애너테이션 근거만). 없는 주소 하나를 섞는다(맞으면 안 됨)
+    screen = {}
+    if fam in ("F1", "F2"):
+        sp = "src/main/webapp/%s/%s.jsp" % (area, w)
+        g.files[sp] = "<html><body>\n" + "".join(
+            '<form action="${ctx}/%s/%s/%s.act?mode=1"></form>\n' % (area, w.lower(), t) for t in tx[:2]) + \
+            '<a href="${ctx}/%s/%s/none%d.act">x</a>\n</body></html>\n' % (area, w.lower(), mno)
+        for t in tx[:2]:
+            screen[(entries[tx.index(t)][0], "handle%s" % t.capitalize())] = [sp]
+    else:
+        sp = "src/main/webapp/js/%s_%s.js" % (area, w.lower())
+        cj0 = entries[0][0]
+        g.files[sp] = "function go() {\n  call('%s.run', {});\n  call('Nope%d.run', {});\n}\n" % (cj0.rsplit(".", 1)[-1], mno)
+        screen[(cj0, "execute")] = [sp]
+    # 근거 없는 진입점: 어디서도 부르지 않고 애너테이션·선언·화면이 없는 메서드
+    oc = g.java(area, w + "Old", ["    public Object legacy%d(Bag in) {" % mno, _util_call(), "        return keep(in);", "    }",
+                                  "    private Object keep(Bag in) {", "        return in;", "    }"], extra_imports=imp)
+    truth.setdefault("dead", []).append({"type_fqn": oc, "method": "legacy%d" % mno})
     for e in entries:
         if fam == "F3":
             cj, mname, dx = e
@@ -144,7 +168,7 @@ def module(g, fam, mno, area, truth):
             cls = list(classes)
             xs = list(xmls)
         truth["entries"].append({"type_fqn": cj, "method": mname, "family": fam, "module": "%s-%d" % (fam, mno),
-                                 "classes": sorted(cls), "xml": sorted(xs)})
+                                 "classes": sorted(cls), "xml": sorted(xs), "screens": screen.get((cj, mname), [])})
 
 
 def generate(dest, manifest_path, seed=20261210, modules=4):

@@ -36,6 +36,11 @@ def write_report(ldir, T, pats, chains, lcfg, joined, top=20):
                    "같은 연결이 여러 번 나와도 한 번으로 센다"),
         ("연계 패턴", "모양이 같은 줄기 %d개 이상. LP-M 여러 업무영역 / LP-S 한 업무영역. ID는 모양의 해시" % lcfg["min_members"]),
         ("작업 묶음", "같은 클래스·XML을 쓰는 줄기끼리 이은 덩어리(같이 옮겨야 할 후보). 여러 업무영역이 함께 쓰는 것(공유 자원)으로는 잇지 않음"),
+        ("진입점 근거", "선언(클래스 이름이 XML에 있음) / 애너테이션(java.lang 외) / 클래스 애너테이션 / 외부 재정의(@Override + 소스 밖 상위 타입) / "
+                    "화면(화면 파일 문자열이 메서드 애너테이션 경로나 단독 선언 XML의 식별 값과 같음). 하나도 없으면 '근거 없음'(쓰이지 않는 코드일 수 있음)"),
+        ("구현 여럿", "추상 메서드 호출이 구현 2개 이상으로 갈려 모두 이은 수. 실제로 어느 구현을 쓰는지는 설정에 달려 있을 수 있음"),
+        ("끊긴 호출", "수신자를 못 찾은 호출(소속 UNK) 수. 줄기가 그 너머로 이어지지 않았을 수 있음"),
+        ("상위:이름", "이름 끝 단어로 역할을 못 정한 클래스는 소스 밖 상위 타입 이름을 표지로 씀"),
     ]))
     a("\n## 3. 값 연결 문맥 판정\n")
     a("한 호출 위치(예: 어떤 메서드의 첫째 인자)에서 값 종류 수 / 호출 위치 수 ≥ %s 이면 자원 지정(예: 호출마다 다른 쿼리·전문 ID), "
@@ -49,7 +54,7 @@ def write_report(ldir, T, pats, chains, lcfg, joined, top=20):
     if not pats:
         a("해당 없음")
     for p, r in list(zip(pats, T["lp_patterns"]))[:top]:
-        a("### %s — 줄기 %d · 업무영역 %d" % (r[0], r[2], r[3]))
+        a("### %s — 줄기 %d · 업무영역 %d · 진입점 근거 없음 %d" % (r[0], r[2], r[3], r[10]))
         a("- 거치는 클래스 역할: %s" % r[6])
         if joined:
             a("- 진입 메서드의 1단계 패턴: %s" % (r[7] or "-"))
@@ -61,7 +66,25 @@ def write_report(ldir, T, pats, chains, lcfg, joined, top=20):
         for c in p["chains"][:lcfg["examples"]]:
             a("- 예: `%s` (클래스 %d · XML %d)" % (c["entry"].split("#", 1)[-1], len(c["classes"]), len(c["xml"])))
         a("")
-    a("## 5. 작업 묶음\n")
+    a("## 4-1. 진입점 근거\n")
+    ev = [r for r in T["lp_chains"]]
+    kinds = {}
+    for r in ev:
+        for e in (r[17] or "").split("; "):
+            k = e.split("(", 1)[0]
+            kinds[k] = kinds.get(k, 0) + 1
+    a(_tbl(["근거", "진입점 수"], sorted(kinds.items(), key=lambda x: (-x[1], x[0]))) if kinds else "해당 없음")
+    none = [r for r in ev if r[17] == "근거 없음"]
+    a("\n근거 없음 %d개 (상위 %d, 전체: csv/lp_chains.csv의 evidence 열):\n" % (len(none), min(top, len(none))))
+    if none:
+        a(_tbl(["진입 메서드", "메서드 수", "XML", "끊긴 호출"], [(r[0].split("#", 1)[-1], r[5], r[7], r[21]) for r in
+                                                       sorted(none, key=lambda r: (-r[5], r[0]))[:top]]))
+    sl = T.get("lp_screen_links", [])
+    a("\n화면 연결 %d건 (화면 파일 %d개 → 진입점 %d개, 전체: csv/lp_screen_links.csv)\n" % (
+        len(sl), len({r[0] for r in sl}), len({r[2] for r in sl})))
+    if sl:
+        a(_tbl(["화면 파일", "값", "진입 메서드", "방법"], [(r[0], r[1], r[2].split("#", 1)[-1], r[3]) for r in sl[:10]]))
+    a("\n## 5. 작업 묶음\n")
     wu = T["lp_work_units"]
     if wu:
         sz = Counter(r[1] for r in wu)
@@ -78,14 +101,17 @@ def write_report(ldir, T, pats, chains, lcfg, joined, top=20):
             for r in imp]) if imp else "해당 없음")
     a("\n## 7. 산출물\n")
     a(_tbl(["파일", "내용"], [
-        ("link.duckdb / csv/", "lp_chains(진입점별 줄기·모양·작업 묶음·SP/BP), lp_patterns, lp_work_units, lp_impact, "
-                               "lp_edges(모든 연결), lp_link_contexts(값 연결 문맥 판정), lp_metrics"),
+        ("link.duckdb / csv/", "lp_chains(진입점별 줄기·모양·작업 묶음·SP/BP·근거·화면·구현 여럿·끊긴 호출), lp_patterns, "
+                               "lp_work_units, lp_impact, lp_screen_links, lp_edges(모든 연결), lp_link_contexts(값 연결 문맥 판정), lp_metrics"),
+        ("review_lp5.csv", "LP-5 사람 검수표(상위 연계 패턴·작업 묶음). 채운 뒤 `jexpat link review-score 파일`"),
+        ("sensitivity.md", "`jexpat link sensitivity`를 돌리면 생김: 기준값을 바꿨을 때 결과가 흔들리는 정도"),
         ("table_hashes.json", "결정성 확인용 표 해시"),
     ]))
     a("\n## 8. 한계\n")
     a("- 기본 단계가 대상을 찾은 호출만 잇는다. 대상을 못 찾은 호출(외부 라이브러리 반환값에 이어 부른 것 등) 너머는 줄기에 없다.")
-    a("- 설정 파일·애너테이션으로 주입되는 연결(어느 구현을 쓸지 설정에서 고르는 것)은 보지 않는다. 구현이 여럿이면 모두 잇는다.")
-    a("- 화면(JSP·HTML·JS)에서 들어오는 연결은 보지 않는다. 진입점은 '아무도 부르지 않는 메서드'일 뿐, 실제 외부 요청 입구인지는 확인하지 않는다.")
+    a("- 설정 파일·애너테이션으로 주입되는 연결(어느 구현을 쓸지 설정에서 고르는 것)은 보지 않는다. 구현이 여럿이면 모두 잇고 '구현 여럿'으로 센다.")
+    a("- 화면 연결은 화면 파일의 따옴표 안 문자열이 그대로 같을 때만 잡힌다. 스크립트에서 조립한 주소, 서버 설정으로 바뀌는 주소는 못 잡는다.")
+    a("- 진입점 근거는 '입구일 수 있다'는 단서일 뿐 확인은 아니다. 근거 없음도 '쓰이지 않는다'는 확인이 아니다(리플렉션·외부 설정으로 불릴 수 있음).")
     a("- 값 연결은 인자가 문자열 그대로일 때만 잡힌다(상수·조립한 문자열은 기본 단계의 값 연결 규칙을 따른다).")
     a("- 줄기 모양은 클래스 역할 이름(이름 끝 단어)에 기댄다. 이름 규칙이 없는 코드에서는 대부분 OTHER가 되어 깊이·XML 종류로만 갈린다.")
     p = os.path.join(ldir, "report.md")
