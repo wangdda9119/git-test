@@ -312,7 +312,7 @@ h1{font-size:20px;margin:0 0 6px}h2{font-size:15px;margin:0 0 10px}h3{font-size:
 .how b{color:var(--acc)}.how ul{margin:4px 0 0;padding-left:18px}.how li{margin:2px 0}
 .stages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}
 .stg{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:6px}
-.stg .q{font-weight:650}.stg .n{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums}.stg .d{font-size:13px;color:var(--mut)}
+.stg{border-top:4px solid var(--sc)}.stg .q{font-weight:650;color:var(--sc)}.stg .n{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums}.stg .d{font-size:13px;color:var(--mut)}
 .stg .go{margin-top:auto;align-self:flex-start}
 .num-b{font-variant-numeric:tabular-nums;font-weight:600}
 .bar{display:flex;height:12px;border-radius:99px;overflow:hidden;background:var(--line);margin:10px 0 6px}.bar span{display:block;height:100%}
@@ -351,9 +351,42 @@ details{margin:8px 0}details summary{cursor:pointer;color:var(--acc);font-size:1
 .legend2{font-size:12px;color:var(--mut);margin:4px 0 0}
 #drawer{position:fixed;top:0;right:0;bottom:0;width:min(780px,100vw);background:var(--card);border-left:1px solid var(--line);z-index:20;transform:translateX(100%);transition:transform .18s ease;display:flex;flex-direction:column;box-shadow:-8px 0 24px #0000001a}
 #drawer.open{transform:none}.dhead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line)}
-#dtitle{font-size:16px}#dbody{padding:16px 18px;overflow:auto}#shade{position:fixed;inset:0;background:#0000002e;z-index:15;display:none}#shade.open{display:block}
+#dtitle{font-size:16px}#dbody{padding:16px 18px;overflow:auto;overflow-x:hidden}.ht{table-layout:fixed}.ht td{overflow-wrap:anywhere}#shade{position:fixed;inset:0;background:#0000002e;z-index:15;display:none}#shade.open{display:block}
 .empty{padding:24px;text-align:center;color:var(--mut)}
 a{color:var(--acc)}
+/* 단계 색: 1 청록, 2 주황, 3 남색 */
+:root{--s1:#0f766e;--s2:#c2410c;--s3:#4338ca;--add:#15803d;--addb:#dcfce7;--del:#b91c1c;--delb:#fee2e2}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--s1:#2dd4bf;--s2:#fb923c;--s3:#a5b4fc;--add:#4ade80;--addb:#14532d55;--del:#f87171;--delb:#7f1d1d55}}
+:root[data-theme=dark]{--s1:#2dd4bf;--s2:#fb923c;--s3:#a5b4fc;--add:#4ade80;--addb:#14532d55;--del:#f87171;--delb:#7f1d1d55}
+.s1{--sc:var(--s1)}.s2{--sc:var(--s2)}.s3{--sc:var(--s3)}
+.stt{display:inline-block;font-size:11.5px;font-weight:600;color:#fff;background:var(--sc);border-radius:6px;padding:2px 8px;white-space:nowrap}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 16px}
+.tile{border:1px solid var(--line);border-top:4px solid var(--sc);border-radius:10px;padding:10px 12px}
+.tile .tl{font-size:11.5px;font-weight:700;color:var(--sc)}.tile .tv{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.tile .tv small{font-size:13px;font-weight:400;color:var(--mut);margin-left:3px}.tile .tl2{font-size:12.5px;color:var(--mut)}
+.sblk{border:1px solid var(--line);border-left:5px solid var(--sc,var(--line));border-radius:10px;padding:12px 14px;margin:0 0 16px}
+.sbh{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.sbt{font-weight:700;font-size:15px}.sbd{font-size:13px;color:var(--mut);margin:6px 0 10px;line-height:1.65}
+.sub2{font-weight:600;font-size:13px;margin:12px 0 4px}
+.ht{width:100%;font-size:12.5px;border:1px solid var(--line);border-radius:8px;border-collapse:separate;border-spacing:0}.ht th{cursor:default;position:static}
+.hlno{display:inline-block;min-width:20px;text-align:center;background:var(--hole);border-radius:4px;font-weight:700;font-size:11px}
+.tree{margin:6px 0}.troot{display:inline-block;font-weight:700;padding:6px 12px;border-radius:8px;border:2px solid var(--sc);background:var(--card)}
+.tbrs{margin-left:18px;padding-left:20px;border-left:2px solid var(--sc)}
+.br{position:relative;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0;background:var(--card)}
+.br::before{content:"";position:absolute;left:-22px;top:22px;width:21px;border-top:2px solid var(--sc)}
+.br.base{border-color:var(--sc)}.br.none{opacity:.75;border-style:dashed}
+.bh{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.bh .nm{font-size:15px}.bn{font-size:13px}.bn b{font-variant-numeric:tabular-nums}.bp{font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.bbar{flex:1;min-width:80px;max-width:220px;height:8px;background:var(--line);border-radius:99px;overflow:hidden}.bbar i{display:block;height:100%;background:var(--sc)}
+.btag{font-size:11px;border:1px solid var(--sc);color:var(--sc);border-radius:99px;padding:0 8px}
+.bb{margin-top:8px}.bl{font-size:12.5px;color:var(--mut);margin:2px 0 6px}
+.drow{display:grid;grid-template-columns:150px 1fr;gap:10px;align-items:start;margin:6px 0}
+.dl{font-size:12px;font-weight:600;padding-top:3px}.dl.add{color:var(--add)}.dl.del{color:var(--del)}
+.ccs{display:flex;flex-wrap:wrap;gap:6px}
+.cc{display:inline-flex;align-items:baseline;gap:0;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;padding:3px 8px;border-radius:6px;border:1px solid var(--line);background:var(--code)}
+.cc{max-width:100%;overflow-wrap:anywhere;flex-wrap:wrap}.cc .ccc{color:var(--mut);font-weight:400}.cc .sg{font-weight:700;margin-right:6px}.cc b{font-weight:600}
+.cc.add{background:var(--addb);border-color:transparent;color:var(--add)}.cc.add .ccc{color:inherit;opacity:.7}
+.cc.del{background:var(--delb);border-color:transparent;color:var(--del);}.cc.del .ccc{color:inherit;opacity:.7}
+h1 .stt{font-size:13px;vertical-align:3px;margin-right:8px}
+nav a .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--sc);margin-right:7px;vertical-align:1px}
+@media (max-width:860px){.drow{grid-template-columns:1fr;gap:4px}.tbrs{margin-left:8px;padding-left:12px}.br::before{left:-14px;width:13px}}
 @media (max-width:860px){.wrap{grid-template-columns:1fr;padding:16px}nav{position:static;flex-direction:row;flex-wrap:wrap}nav a small{display:none}
 .stages{grid-template-columns:1fr}input[type=search]{width:130px}.sub{display:none}.top{padding:10px 16px}.split li{grid-template-columns:80px 60px 1fr}}
 """
@@ -453,38 +486,72 @@ $('#dclose').onclick=closeDrawer;$('#shade').onclick=closeDrawer;document.addEve
 
 function methodList(list){return table([{k:'unit',t:'메서드',mono:1,w:1},{k:'area',t:'업무영역'},{k:'sp',t:'구조',f:r=>nm(1,r.sp)},{k:'bp',t:'행위',f:r=>nm(2,r.bp)},{k:'lp',t:'연계',f:r=>r.entry?nm(3,r.lp):h('span',{cls:'dim'},'-')}],list,{limit:30,ph:'메서드 찾기',onRow:openUnit,text:r=>r.unit+' '+r.type+' '+r.area})}
 
-// 같은 구조 묶음 안의 행위 갈래: 갈래마다 '다른 갈래와 다른 호출'
-// 가장 큰 갈래(기준)와 비교해 더 있는 호출(+)·없는 호출(-)
-function diffBase(base,id){const A=events(P[2][base]).map(evRaw),B=events(P[2][id]).map(evRaw);const sa=new Set(A),sb=new Set(B);
- const plus=[...new Set(B.filter(e=>!sa.has(e)))],minus=[...new Set(A.filter(e=>!sb.has(e)))];
- const out=[];if(plus.length)out.push('있음: '+plus.slice(0,3).map(evShort).join(', ')+(plus.length>3?' 외 '+(plus.length-3):''));
- if(minus.length)out.push('없음: '+minus.slice(0,3).map(evShort).join(', ')+(minus.length>3?' 외 '+(minus.length-3):''));
- return out.join(' / ')||'같은 호출, 순서만 다름'}
+// ---------- 단계 구분 조각 ----------
+const STG={1:['1단계','코드 모양'],2:['2단계','호출 순서'],3:['3단계','연결 구조']};
+const stTag=lv=>h('span',{cls:'stt s'+lv},STG[lv][0]+' · '+STG[lv][1]);
+// 단계 블록: 색 띠 + 단계 표 + 제목 + 한 줄 설명
+function stageBlock(lv,title,desc,...kids){return h('section',{cls:'sblk s'+lv},h('div',{cls:'sbh'},stTag(lv),h('span',{cls:'sbt'},title)),desc?h('p',{cls:'sbd'},desc):'',...kids)}
+// 맨 위 요약 칸 3개
+function tiles(items){return h('div',{cls:'tiles'},items.filter(Boolean).map(([lv,label,val,unit])=>h('div',{cls:'tile s'+lv},h('div',{cls:'tl'},STG[lv][0]),h('div',{cls:'tv'},val,h('small',null,unit)),h('div',{cls:'tl2'},label))))}
+// 호출 칩: 클래스는 흐리게, 메서드 이름은 굵게
+function callChip(e,kind){const x=ev(e);let cls='',m=x.t;const i=x.t.lastIndexOf('.');if(x.k!=='제어'&&i>0){cls=x.t.slice(0,i+1);m=x.t.slice(i+1)}
+ return h('span',{cls:'cc '+(kind||''),title:x.k+' · '+e},kind==='add'?h('span',{cls:'sg'},'+'):kind==='del'?h('span',{cls:'sg'},'−'):'',cls?h('span',{cls:'ccc'},cls):'',h('b',null,m))}
+const chips=(list,kind)=>h('div',{cls:'ccs'},list.map(e=>callChip(e,kind)));
+// 트리: 뿌리(이 묶음) → 갈래 카드
+function tree(rootLv,rootTxt,branchLv,total,branches,unit){
+ return h('div',{cls:'tree'},h('div',{cls:'troot s'+rootLv},rootTxt),h('div',{cls:'tbrs s'+branchLv},branches.map(br=>{
+  const head=h('div',{cls:'bh'},br.id?nm(branchLv,br.id):h('span',{cls:'dim'},br.none),h('span',{cls:'bn'},(unit||'메서드')+' ',h('b',null,fmt(br.n)),'개'),h('span',{cls:'bp'},pct(br.n,total)),h('span',{cls:'bbar'},h('i',{style:'width:'+(100*br.n/total)+'%'})),br.tag?h('span',{cls:'btag'},br.tag):'');
+  return h('div',{cls:'br'+(br.base?' base':'')+(br.id?'':' none')},head,br.body||'')})))}
+// 2단계 갈래의 차이(기준 갈래와 비교)
+function bpDiff(base,id){const A=events(P[2][base]).map(evRaw),B=events(P[2][id]).map(evRaw);const sa=new Set(A),sb=new Set(B);
+ const plus=[...new Set(B.filter(e=>!sa.has(e)&&!/^\[K/.test(e)))],minus=[...new Set(A.filter(e=>!sb.has(e)&&!/^\[K/.test(e)))];return {plus,minus}}
+function bpBody(base,id){if(id===base){const f=new Set(feature(P[2][id]).split(' · '));
+  const E=[...new Set(events(P[2][id]).map(evRaw))].filter(e=>f.has(evShort(e)));
+  return h('div',{cls:'bb'},h('div',{cls:'bl'},'기준 갈래(가장 많음). 다른 묶음에 잘 안 나오는 호출:'),chips(E),fullCalls(id,null))}
+ const d=bpDiff(base,id);const rows=[];
+ if(d.plus.length)rows.push(h('div',{cls:'drow'},h('span',{cls:'dl add'},'기준보다 더 부름'),chips(d.plus,'add')));
+ if(d.minus.length)rows.push(h('div',{cls:'drow'},h('span',{cls:'dl del'},'기준에는 있는데 안 부름'),chips(d.minus,'del')));
+ if(!rows.length)rows.push(h('div',{cls:'bl'},'부르는 메서드는 기준과 같고, 부르는 순서만 다릅니다.'));
+ return h('div',{cls:'bb'},rows,fullCalls(id,new Set(d.plus)))}
+function fullCalls(id,mark){const d=h('details',null,h('summary',null,'전체 호출 순서 보기 ('+events(P[2][id]).length+'단계)'));d.addEventListener('toggle',()=>{if(d.open&&d.children.length<2)d.append(callList(events(P[2][id]),mark))},{once:false});return d}
+// 3단계 갈래: 연결 모양 + 기준과 다른 연결
+function lpBody(base,id){const steps=shapeSteps(P[3][id].shape);if(!base||id===base)return h('div',{cls:'bb'},h('div',{cls:'bl'},id===base?'기준 모양(가장 많음):':'연결 모양:'),steps);
+ const key=e=>e.a+' → '+e.b;const A=new Set(edges(P[3][base].shape).map(key)),B=edges(P[3][id].shape);const add=B.filter(e=>!A.has(key(e)));
+ const Bk=new Set(B.map(key));const del=edges(P[3][base].shape).filter(e=>!Bk.has(key(e)));
+ const ed=(e,k)=>h('span',{cls:'cc '+k},h('span',{cls:'sg'},k==='add'?'+':'−'),nodeTxt(e.a)+' → '+nodeTxt(e.b));
+ return h('div',{cls:'bb'},add.length?h('div',{cls:'drow'},h('span',{cls:'dl add'},'기준보다 더 있는 연결'),h('div',{cls:'ccs'},add.map(e=>ed(e,'add')))):'',
+  del.length?h('div',{cls:'drow'},h('span',{cls:'dl del'},'기준에는 있는데 없는 연결'),h('div',{cls:'ccs'},del.map(e=>ed(e,'del')))):'',
+  h('details',null,h('summary',null,'연결 모양 전체 보기'),steps))}
+function spBody(id){const p=P[1][id];return p?h('div',{cls:'bb'},h('div',{cls:'bl'},'대표 메서드: ',h('span',{cls:'mono'},p.rep_unit))):''}
+const branches=(pairs0,bodyFn,none)=>{const pairs=pairs0.filter(x=>x[0]).concat(pairs0.filter(x=>!x[0]));const base=(pairs.find(x=>x[0])||[])[0];return pairs.map(([id,n])=>({id,n,base:id&&id===base,tag:id&&id===base?'기준':'',none,body:id?bodyFn(base,id):h('div',{cls:'bb'},h('div',{cls:'bl'},none==='2단계 묶음 없음'?'호출 순서가 같은 메서드가 충분하지 않아 어느 행위 묶음에도 들지 않았습니다.':none==='3단계 묶음 없음'?'같은 연결 모양의 진입점이 충분하지 않아 어느 연계 묶음에도 들지 않았습니다.':'1단계에서 어느 구조 묶음에도 들지 않았던 메서드입니다.'))}))};
 
-function openPattern(lv,id){const p=P[lv][id];if(!p)return;const b=h('div');const list=(lv==1?U_SP:lv==2?U_BP:U_LP)[id]||[];
- if(lv==1){const bp=countBy(list,'bp'),E=list.filter(u=>u.entry),lp=countBy(E,'lp');const nb=bp.filter(x=>x[0]).length,nl=lp.filter(x=>x[0]).length;
-  b.append(h('p',{cls:'say'},'메서드 ',h('b',null,fmt(p.members)),'개(클래스 '+fmt(p.classes)+'개, 업무영역 '+fmt(p.areas)+'개)가 같은 코드 모양입니다.',
-   has('bp')?[' 호출 순서까지 보면 ',h('b',null,nb+'가지'),'로 나뉩니다.']:'',has('lp')&&E.length?[' 진입점 '+fmt(E.length)+'개는 연결 구조 ',h('b',null,nl+'가지'),'입니다.']:''));
-  b.append(h('h3',null,'대표 코드 (실제 소스: '+(p.rep_unit||'')+')'),h('p',{cls:'small muted',style:'margin:0'},'노란 칸 = 메서드마다 값이 다른 자리. 흐린 줄([선택]) = 일부 메서드에만 있는 줄. 나머지는 묶음 안 모든 메서드가 같습니다.'),codeView(p.code||''));
-  const H=(D.sp_holes||{})[id]||[];if(H.length)b.append(h('h3',null,'다른 자리의 값'),h('ul',{cls:'small',style:'padding-left:18px;margin:4px 0'},H.map(x=>h('li',null,h('b',null,'자리 '+x.hole_no),' ('+x.type+') '+fmt(x.distinct_values)+'가지'+(x.trivial?' · 공백만 다름':'')+' — 예: ',h('span',{cls:'mono'},x.samples)))));
-  if(has('bp')){const ids=bp.map(x=>x[0]).filter(Boolean);const base=ids[0];
-   b.append(h('h3',null,'호출 순서로 다시 보면 (2단계)'),h('p',{cls:'small muted',style:'margin:0'},'코드 모양은 같아도 부르는 메서드가 다르면 다른 행위로 나뉩니다. 오른쪽 글은 가장 큰 갈래('+(NAME[2][base]||'')+')와 비교해 더 부르는 호출(있음)과 안 부르는 호출(없음)입니다.'),
-    splitList(bp,list.length,2,x=>x===base?'기준 갈래 · 특징: '+feature(P[2][x]):diffBase(base,x)),
-    nb>1?h('p',{cls:'small'},'→ 갈래마다 하는 일이 다르면 이 묶음을 나눠서 전환 규칙을 만드는 편이 맞을 수 있습니다.'):'')}
-  if(has('lp')&&E.length)b.append(h('h3',null,'연결 구조로 보면 (3단계, 진입점만)'),h('p',{cls:'small muted',style:'margin:0'},'이 메서드가 진입점일 때 어떤 클래스·XML로 이어지는지입니다.'),splitList(lp,E.length,3,x=>shapeLine(P[3][x].shape)));
-  b.append(h('p',{cls:'small'},h('a',{href:'pattern/catalog.html#'+id,target:'_blank'},'catalog.html에서 메서드별 차이 보기 ↗')))}
- if(lv==2){const sp=countBy(list,'sp');const nsp=sp.filter(x=>x[0]).length,no=list.filter(u=>!u.sp).length;
-  b.append(h('p',{cls:'say'},'메서드 ',h('b',null,fmt(p.members)),'개가 아래 순서로 같은 메서드들을 부릅니다.',nsp>1?[' 1단계에서는 ',h('b',null,nsp+'개'),'의 구조 묶음에 흩어져 있었습니다.']:'',no?[' 1단계 묶음에 없던 메서드 ',h('b',null,no+'개'),'가 여기서 묶였습니다.']:''));
-  b.append(h('h3',null,'호출 순서'),h('p',{cls:'small muted',style:'margin:0'},'왼쪽 칸은 호출 대상의 출처입니다. 회색 글자(일부만)는 일부 메서드에만 있는 호출입니다.'),callList(events(p)));
-  if(sp.length)b.append(h('h3',null,'1단계 구조 묶음과 비교'),splitList(sp,list.length,1,x=>P[1][x]?'대표: '+P[1][x].rep_unit:''));
-  if(has('lp')){const E=list.filter(u=>u.entry);if(E.length)b.append(h('h3',null,'연결 구조 (3단계, 진입점만)'),splitList(countBy(E,'lp'),E.length,3,x=>shapeLine(P[3][x].shape)))}}
- if(lv==3){const sp=countBy(list,'sp'),bpc=countBy(list,'bp');
-  b.append(h('p',{cls:'say'},'진입점 ',h('b',null,fmt(p.members)),'개(업무영역 '+fmt(p.areas)+'개)가 아래와 같은 모양으로 클래스·XML에 이어집니다.'));
-  b.append(h('h3',null,'연결 모양'),h('p',{cls:'small muted',style:'margin:0'},'진입 클래스에서 몇 번째로 부르는 곳인지 순서대로 적었습니다. 클래스는 이름 끝 단어(역할)나 상속한 상위 클래스로 부릅니다.'),shapeSteps(p.shape));
-  if(p.detail_shapes>1)b.append(h('p',{cls:'small muted'},'역할 이름까지 구분하면 '+p.detail_shapes+'가지 세부 모양이 있습니다.'));
-  if(sp.length)b.append(h('h3',null,'진입 메서드의 1단계 구조'),splitList(sp.slice(0,8),list.length,1,x=>P[1][x]?'대표: '+P[1][x].rep_unit:''));
-  if(has('bp')&&bpc.length)b.append(h('h3',null,'진입 메서드의 2단계 행위'),splitList(bpc.slice(0,8),list.length,2,x=>feature(P[2][x])))}
- if(list.length)b.append(h('h3',null,'메서드 목록 ('+fmt(list.length)+')'),methodList(list));
+function holesTable(H){return h('table',{cls:'ht'},h('thead',null,h('tr',null,h('th',null,'자리'),h('th',null,'종류'),h('th',{cls:'num'},'값 가짓수'),h('th',null,'값 예'))),
+ h('tbody',null,H.map(x=>h('tr',null,h('td',null,h('span',{cls:'hlno'},x.hole_no)),h('td',null,x.trivial?'공백만 다름(무시해도 됨)':x.type),h('td',{cls:'num'},fmt(x.distinct_values)),h('td',{cls:'wrapc'},h('div',{cls:'ccs'},String(x.samples).split(' | ').slice(0,4).map(v=>h('span',{cls:'cc',style:'white-space:pre'},v))))))))}
+
+function openPattern(lv,id){const p=P[lv][id];if(!p)return;const b=h('div');const list=(lv==1?U_SP:lv==2?U_BP:U_LP)[id]||[];const E=list.filter(u=>u.entry);
+ const bp=countBy(list,'bp'),sp=countBy(list,'sp'),lp=countBy(E,'lp');const cnt=c=>c.filter(x=>x[0]).length;
+ if(lv==1){
+  b.append(tiles([[1,'같은 코드 모양',fmt(list.length||p.members),' 메서드'],has('bp')&&[2,'하는 일로 나누면',cnt(bp),' 갈래'],has('lp')&&E.length&&[3,'진입점 '+fmt(E.length)+'개의 연결',cnt(lp),' 가지']]));
+  b.append(stageBlock(1,'무엇이 같고 무엇만 다른가','대표 메서드 하나의 실제 코드입니다. 이 묶음의 메서드는 노란 칸의 값만 다르고 나머지 코드는 같습니다. 흐린 줄은 일부 메서드에만 있는 줄입니다.',
+   h('div',{cls:'small muted'},'대표: ',h('span',{cls:'mono'},p.rep_unit||''),' · 업무영역 '+fmt(p.areas)+'개'),codeView(p.code||''),
+   ((D.sp_holes||{})[id]||[]).length?[h('div',{cls:'sub2'},'노란 칸에 들어간 값'),holesTable(D.sp_holes[id])]:'',
+   h('p',{cls:'small'},h('a',{href:'pattern/catalog.html#'+id,target:'_blank'},'메서드별로 어느 줄이 다른지: catalog.html ↗'))));
+  if(has('bp'))b.append(stageBlock(2,'같은 모양인데 하는 일이 같은가','이 묶음의 메서드를 부르는 메서드 순서로 다시 나눴습니다. 1갈래면 하는 일도 같고, 여러 갈래면 갈래마다 다른 호출이 전환 규칙의 분기점 후보입니다.',
+   tree(1,NAME[1][id]+' · 메서드 '+fmt(list.length)+'개',2,list.length,branches(bp,bpBody,'2단계 묶음 없음'))));
+  if(has('lp')&&E.length)b.append(stageBlock(3,'진입점이면 어디까지 이어지나','이 묶음 메서드 중 진입점 '+fmt(E.length)+'개가 어떤 클래스·XML로 이어지는지 모양별로 나눴습니다.',
+   tree(1,NAME[1][id]+' 중 진입점 '+fmt(E.length)+'개',3,E.length,branches(lp,lpBody,'3단계 묶음 없음'),'진입점')))}
+ if(lv==2){
+  b.append(tiles([[2,'같은 호출 순서',fmt(list.length||p.members),' 메서드'],[1,'1단계에서 온 곳',cnt(sp),' 묶음'],has('lp')&&E.length&&[3,'진입점 '+fmt(E.length)+'개의 연결',cnt(lp),' 가지']]));
+  b.append(stageBlock(2,'이 메서드들이 부르는 순서','위에서 아래로 부르는 순서입니다. 왼쪽 칸은 호출 대상이 어디 것인지(프레임워크, 자바 기본, 소스 밖, 업무 코드 등)입니다. 회색 글자는 일부 메서드에만 있는 호출입니다.',callList(events(p))));
+  b.append(stageBlock(1,'1단계에서는 어떤 코드 모양이었나','같은 일을 하는 메서드가 1단계에서 여러 구조 묶음에 나뉘어 있었다면, 코드 모양만 다르고 하는 일이 같은 것입니다(합칠 후보).',
+   tree(2,NAME[2][id]+' · 메서드 '+fmt(list.length)+'개',1,list.length,branches(sp,(base,x)=>spBody(x),'1단계 묶음 없음'))));
+  if(has('lp')&&E.length)b.append(stageBlock(3,'진입점이면 어디까지 이어지나','',tree(2,NAME[2][id]+' 중 진입점 '+fmt(E.length)+'개',3,E.length,branches(lp,lpBody,'3단계 묶음 없음'),'진입점')))}
+ if(lv==3){
+  b.append(tiles([[3,'같은 연결 모양',fmt(list.length||p.members),' 진입점'],[1,'진입 메서드의 코드 모양',cnt(sp),' 묶음'],has('bp')&&[2,'진입 메서드의 호출 순서',cnt(bp),' 묶음']]));
+  b.append(stageBlock(3,'연결 모양','진입 클래스(1번째)부터 부르는 순서대로 닿는 클래스·XML입니다. 클래스는 이름 끝 단어(Dao, Service 등)나 상속한 상위 클래스로 부릅니다.'+(p.detail_shapes>1?' 클래스 역할 이름까지 구분하면 '+p.detail_shapes+'가지로 더 나뉩니다.':''),shapeSteps(p.shape)));
+  if(sp.length)b.append(stageBlock(1,'진입 메서드의 코드 모양','',tree(3,NAME[3][id]+' · 진입점 '+fmt(list.length)+'개',1,list.length,branches(sp.slice(0,10),(base,x)=>spBody(x),'1단계 묶음 없음'),'진입점')));
+  if(has('bp')&&bp.length)b.append(stageBlock(2,'진입 메서드의 호출 순서','',tree(3,NAME[3][id]+' · 진입점 '+fmt(list.length)+'개',2,list.length,branches(bp.slice(0,10),bpBody,'2단계 묶음 없음'),'진입점')))}
+ if(list.length)b.append(h('section',{cls:'sblk'},h('div',{cls:'sbh'},h('span',{cls:'sbt'},'메서드 목록 ('+fmt(list.length)+'개)')),methodList(list)));
  openDrawer(NAME[lv][id],id,b)}
 
 function openUnit(u){const b=h('div');const kv=h('div',{cls:'kv'});
@@ -500,7 +567,7 @@ function openUnit(u){const b=h('div');const kv=h('div',{cls:'kv'});
 const VIEWS={
 home(){const v=[h('h1',null,'처음 보는 분께'),h('p',{cls:'lead'},'소스 전환 전에, 지금 코드에서 되풀이되는 모양을 찾아 한 번에 처리할 수 있는 묶음 후보를 보여 줍니다. 같은 메서드를 세 가지 기준으로 묶어 봅니다.')];
  const n=K.units||0;const st=h('div',{cls:'stages'});
- const stg=(q,num,unit,d,use,view,ok)=>h('div',{cls:'stg'},h('div',{cls:'q'},q),h('div',null,h('span',{cls:'n'},ok?fmt(num):'-'),h('span',{cls:'dim'},' '+unit)),h('div',{cls:'d'},d),h('div',{cls:'d'},h('b',null,'쓰임 '),use),ok?h('button',{cls:'go',on:{click:()=>go(view)}},'보러 가기'):h('span',{cls:'d'},'아직 실행 안 함'));
+ const stg=(q,num,unit,d,use,view,ok)=>h('div',{cls:'stg s'+({sp:1,bp:2,lp:3}[view])},h('div',{cls:'q'},q),h('div',null,h('span',{cls:'n'},ok?fmt(num):'-'),h('span',{cls:'dim'},' '+unit)),h('div',{cls:'d'},d),h('div',{cls:'d'},h('b',null,'쓰임 '),use),ok?h('button',{cls:'go',on:{click:()=>go(view)}},'보러 가기'):h('span',{cls:'d'},'아직 실행 안 함'));
  st.append(stg('1단계 · 코드 모양이 같은 메서드',K.sp_patterns,'개 구조 묶음','변수 이름·값만 다르고 문장 구조가 같은 메서드를 묶습니다.','전환 규칙(템플릿) 하나로 처리할 후보','sp',has('sp')),
   stg('2단계 · 하는 일(호출 순서)이 같은 메서드',K.bp_patterns,'개 행위 묶음','부르는 메서드의 순서가 같으면 묶습니다. 코드 모양이 달라도 묶이고, 같아도 갈릴 수 있습니다.','1단계 묶음을 나눌지·합칠지 판단','bp',has('bp')),
   stg('3단계 · 진입점에서 XML까지 연결이 같은 거래',K.lp_patterns,'개 연계 묶음','진입 메서드가 부르는 클래스·XML을 따라가 연결 모양이 같으면 묶습니다.','함께 옮겨야 할 범위, 여러 곳이 같이 쓰는 곳 확인','lp',has('lp')));
@@ -528,7 +595,7 @@ home(){const v=[h('h1',null,'처음 보는 분께'),h('p',{cls:'lead'},'소스 �
   h('p',{cls:'small muted'},'원본 표: ',h('a',{href:'report.md'},'report.md'),' · ',h('a',{href:'pattern/report.md'},'pattern/report.md'),' · ',h('a',{href:'behavior/report.md'},'behavior/report.md'),' · ',h('a',{href:'link/report.md'},'link/report.md'),' · 각 폴더 csv/')));
  return v},
 
-sp(){const v=[h('h1',null,'1단계 · 코드 모양이 같은 메서드'),
+sp(){const v=[h('h1',{cls:'s1'},stTag(1),'코드 모양이 같은 메서드'),
   how('읽는 법',['한 줄 = 한 묶음. 같은 묶음의 메서드는 변수 이름·값만 다르고 코드 구조가 같습니다.','"호출 갈래"가 2 이상이면 모양은 같아도 부르는 메서드가 달라 2단계에서 갈라진 것입니다.','줄을 누르면 대표 코드, 다른 자리의 값, 2·3단계에서 어떻게 나뉘는지가 열립니다.'])];
  const rows=(D.sp_patterns||[]).map(p=>{const L=U_SP[p.pattern_id]||[];return Object.assign({},p,{_bp:countBy(L,'bp').filter(x=>x[0]).length,_lp:countBy(L.filter(u=>u.entry),'lp').filter(x=>x[0]).length})});
  const cols=[{k:'pattern_id',t:'묶음',f:r=>nm(1,r.pattern_id),sort:r=>r.members},{k:'members',t:'메서드 수',num:1},{k:'areas',t:'업무영역',num:1},{k:'rep_unit',t:'대표 메서드',mono:1,w:1},{k:'loc',t:'코드 줄 합',num:1}];
@@ -539,7 +606,7 @@ sp(){const v=[h('h1',null,'1단계 · 코드 모양이 같은 메서드'),
   table([{k:'class_fqn',t:'클래스',mono:1,w:1},{k:'methods',t:'메서드',num:1},{k:'lines',t:'줄',num:1},{k:'reason',t:'안 묶인 이유',w:1},{k:'similar_count',t:'비슷한 클래스',num:1}],D.sp_uncovered,{sort:'lines',limit:50})));
  return v},
 
-bp(){const v=[h('h1',null,'2단계 · 하는 일(호출 순서)이 같은 메서드'),
+bp(){const v=[h('h1',{cls:'s2'},stTag(2),'하는 일(호출 순서)이 같은 메서드'),
   how('읽는 법',['한 줄 = 한 묶음. 부르는 메서드의 순서가 같은 메서드끼리 묶었습니다(변수·값·코드 모양은 보지 않음).','"특징 호출"은 다른 묶음에는 잘 안 나오는 호출입니다. 묶음끼리 무엇이 다른지 빠르게 볼 수 있습니다.','"1단계 구조"는 이 메서드들이 1단계에서 주로 든 묶음입니다. "외 n개"가 붙으면 코드 모양이 다른 메서드도 하는 일이 같아 함께 묶인 것입니다. "1단계에 없던"은 1단계에서 안 묶였다가 여기서 묶인 메서드 수입니다.'])];
  const rows=(D.bp_patterns||[]).map(p=>{const L=U_BP[p.pattern_id]||[];const c=countBy(L,'sp').filter(x=>x[0]);return Object.assign({},p,{_sp:c.length,_top:c.length?c[0][0]:null,_f:feature(p),_no:L.filter(u=>!u.sp).length})});
  v.push(card('행위 묶음 '+rows.length+'개',table([{k:'pattern_id',t:'묶음',f:r=>nm(2,r.pattern_id),sort:r=>r.members},{k:'members',t:'메서드 수',num:1},{k:'_f',t:'특징 호출',mono:1,w:1},{k:'idiom_len',t:'호출 수',num:1},
@@ -551,7 +618,7 @@ bp(){const v=[h('h1',null,'2단계 · 하는 일(호출 순서)이 같은 메서
   table([{k:'block_id',t:'이름',mono:1},{k:'events',t:'호출',w:1,f:r=>r.events.split(' → ').map(e=>ev(e).t).join(' → ')},{k:'units',t:'메서드 수',num:1},{k:'unit_share',t:'비율',num:1,f:r=>pct(r.unit_share,1)}],D.bp_blocks,{search:false})));
  return v},
 
-lp(){const v=[h('h1',null,'3단계 · 진입점에서 XML까지 연결이 같은 거래'),
+lp(){const v=[h('h1',{cls:'s3'},stTag(3),'진입점에서 XML까지 연결이 같은 거래'),
   how('읽는 법',['한 줄 = 한 묶음. 진입 메서드에서 부르는 클래스·XML을 따라가, 연결 모양이 같은 진입점끼리 묶었습니다.','"연결 모양"은 진입 클래스부터 닿는 곳을 순서대로 적은 것입니다. 클래스는 이름 끝 단어(Dao, Service 등)나 상속한 상위 클래스로 부릅니다.','아래 "작업 묶음"은 같은 XML·클래스를 함께 쓰는 진입점 묶음, "같이 쓰는 곳"은 여러 진입점이 닿는 클래스·XML입니다.'])];
  v.push(h('p',{cls:'say'},'진입점 ',h('b',null,fmt(K.lp_chains)),'개 · 연계 묶음 ',h('b',null,fmt(K.lp_patterns)),'개 · 작업 묶음 ',h('b',null,fmt(K.lp_work_units)),'개(그중 진입점 1개짜리 '+fmt(K.lp_work_single)+'개)'));
  const rows=D.lp_patterns||[];
@@ -574,7 +641,7 @@ units(){const v=[h('h1',null,'메서드 찾기'),how('읽는 법',['메서드 �
 };
 
 const NAV=[['home','처음 보는 분께','',null],['sp','1단계 구조','코드 모양','sp'],['bp','2단계 행위','호출 순서','bp'],['lp','3단계 연계','진입점→XML','lp'],['units','메서드 찾기','',null]];
-function navDraw(cur){$('#nav').replaceChildren(...NAV.map(([k,t,s,need])=>h('a',{href:'#'+k,cls:(k===cur?'on':'')+(need&&!has(need)?' off':'')},t,s?h('small',null,s):'')))}
+function navDraw(cur){$('#nav').replaceChildren(...NAV.map(([k,t,s,need])=>{const lv={sp:1,bp:2,lp:3}[k];return h('a',{href:'#'+k,cls:(k===cur?'on':'')+(need&&!has(need)?' off':'')+(lv?' s'+lv:'')},lv?h('span',{cls:'dot'}):'',t,s?h('small',null,s):'')}))}
 const cache={};
 function go(k){if(!VIEWS[k]||k.startsWith('_'))k='home';closeDrawer();if(location.hash!=='#'+k)history.replaceState(null,'','#'+k);navDraw(k);
  if(!cache[k])cache[k]=h('div',null,VIEWS[k]());$('#main').replaceChildren(cache[k]);window.scrollTo(0,0)}
