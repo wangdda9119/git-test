@@ -30,7 +30,11 @@
       진입 클래스 하나만 적힌 선언 XML의 식별 값과 같음(클래스 쪽 경로 값이 있으면 '클래스 값 + 메서드 값'으로만 대조)
     - 생성 코드: 기본 단계가 생성 코드로 본 파일이면 따로 표시
  8) 줄기마다 '구현 여럿'(추상 메서드 호출이 구현 2개 이상으로 갈린 수)과 '끊긴 호출'(수신자를 못 찾은 호출 수)을 센다.
- 9) 클래스 역할이 OTHER(이름 끝 단어로 못 정함)면 소스 밖 상위 타입 이름을 표지로 쓴다('상위:이름').
+ 9) 표지(0.5.0): 클래스 역할(이름 끝 단어)과 소스 밖 상위 타입 중 **소스 안에서 더 많은 클래스가 함께 가진 쪽**을 쓴다
+    ('상위:이름'). 역할이 OTHER면 상위 타입을 쓴다. 이름 끝 단어가 업무 이름이라 제각각인 코드에서 같은 구조의 줄기가
+    이름 때문에 갈리는 것을 막는다. 역할로만 적은 모양은 '세부 모양'으로 따로 남긴다(link.label_by: role 이면 예전 방식).
+10) 데이터 항목(0.5.0): 키 접근으로 판정해 잇지 않은 값(같은 항목 이름을 되풀이해 쓰는 인자)을 줄기별로 모은다.
+    거래가 읽고 쓰는 항목 이름 목록(전환 후 입출력 항목 설계 자료). 어느 호출 문맥에서 쓰였는지 함께 적는다.
 """
 import hashlib
 import json
@@ -51,9 +55,13 @@ SCHEMA = {
     "lp_chains": [("entry_unit", V), ("entry_type", V), ("area", V), ("lp_pattern", V), ("work_unit", I),
                   ("n_methods", I), ("n_classes", I), ("n_xml", I), ("n_com", I), ("depth", I), ("truncated", B),
                   ("classes", V), ("xml_files", V), ("com_classes", V), ("shape", V), ("sp_patterns", V), ("bp_patterns", V),
-                  ("evidence", V), ("screens", V), ("generated", B), ("multi_impl", I), ("cut_calls", I)],
+                  ("evidence", V), ("screens", V), ("generated", B), ("multi_impl", I), ("cut_calls", I),
+                  ("detail_shape", V), ("n_items", I)],
     "lp_patterns": [("pattern_id", V), ("scope", V), ("members", I), ("areas", I), ("shape_edges", I), ("shape", V),
-                    ("roles", V), ("entry_sp", V), ("entry_bp", V), ("rep_entry", V), ("no_evidence", I)],
+                    ("roles", V), ("entry_sp", V), ("entry_bp", V), ("rep_entry", V), ("no_evidence", I),
+                    ("detail_shapes", I), ("detail_top", V)],
+    "lp_data_items": [("entry_unit", V), ("item", V), ("context", V), ("uses", I)],
+    "lp_items": [("item", V), ("chains", I), ("areas", I), ("work_units", I), ("contexts", V)],
     "lp_screen_links": [("screen_file", V), ("value", V), ("entry_unit", V), ("how", V)],
     "lp_work_units": [("work_unit", I), ("chains", I), ("classes", I), ("xml_files", I), ("areas", I),
                       ("area_list", V), ("joined_by", V)],
@@ -276,41 +284,64 @@ def build_edges(F, lcfg):
         ctx_rows.append((k[0], k[1], n, v, round(div, 4), len(files[k]), vd))
     ctx_rows.sort(key=lambda r: (-r[2], r[0], r[1]))
     xml = defaultdict(dict)  # unit → {xml_path: 표지}
+    items = defaultdict(Counter)  # unit → {(항목 값, 문맥): 호출 위치 수} (키 접근)
+    seen_site = set()
     for uk, seq, ctx, tgt, val, xp in F["values"]:
         if verdict[(ctx, tgt)] == RESOURCE:
             xml[uk].setdefault(xp, "XML:%s %s" % (F["xml_root"].get(xp) or "?", tgt))
+        elif verdict[(ctx, tgt)] == KEY and (uk, seq, ctx, val) not in seen_site:
+            seen_site.add((uk, seq, ctx, val))
+            items[uk][(val, ctx)] += 1
+    F["_items"] = items
     decl = defaultdict(set)
     for t, xp in F["decl"]:
         decl[t].add(xp)
     return call, xml, decl, ctx_rows, (disp_ok, disp_total), multi
 
 
-def node_label(fqn, types):
-    t = types.get(fqn, {})
-    r = t.get("role", "OTHER")
-    if r == "OTHER":
+def label_counts(types):
+    """표지 고르기용: 역할별·소스 밖 상위 타입별 클래스 수(소스 안 전체)."""
+    rc, sc = Counter(), Counter()
+    for fqn, t in types.items():
+        if t.get("role", "OTHER") != "OTHER":
+            rc[t["role"]] += 1
         es = _ext_super(t, types)
         if es:
-            r = "상위:" + _short(es)
+            sc[es] += 1
+    return rc, sc
+
+
+def node_label(fqn, types, counts=None):
+    """counts가 있으면 역할과 상위 타입 중 클래스가 더 많은 쪽(같으면 역할). 없으면 역할(OTHER일 때만 상위 타입)."""
+    t = types.get(fqn, {})
+    r = t.get("role", "OTHER")
+    es = _ext_super(t, types)
+    if es and (r == "OTHER" or (counts is not None and counts[1][es] > counts[0][r])):
+        r = "상위:" + _short(es)
     return ("COM:" if t.get("origin") == "COM" else "") + r
 
 
-def chain_of(entry, F, call, xml, decl, lcfg):
-    """진입점에서 너비 우선으로 따라간다. 반환: 메서드 집합, XML {경로: 표지}, 모양 연결 집합, 깊이, 잘림 여부."""
+def chain_of(entry, F, call, xml, decl, lcfg, counts=None):
+    """진입점에서 너비 우선으로 따라간다. 반환: 메서드 집합, XML {경로: 표지}, 모양 연결 집합, 깊이, 잘림 여부, 세부 모양."""
     types, methods = F["types"], F["methods"]
+    cache = {}
 
-    def label(uk):
-        return node_label(methods[uk]["type"], types)
+    def label(uk, detail=False):
+        k = (methods[uk]["type"], detail)
+        if k not in cache:
+            cache[k] = node_label(k[0], types, None if detail else counts)
+        return cache[k]
 
     seen = {entry: 0}
     todo = [entry]
-    xmls, shape = {}, set()
+    xmls, shape, dshape = {}, set(), set()
     maxd, trunc = 0, False
     et = methods[entry]["type"]
     for xp in sorted(decl.get(et, ())):
         lb = "XML선언:%s" % (F["xml_root"].get(xp) or "?")
         xmls.setdefault(xp, lb)
         shape.add((0, lb, label(entry)))
+        dshape.add((0, lb, label(entry, True)))
     while todo:
         u = todo.pop(0)
         d = seen[u]
@@ -318,12 +349,14 @@ def chain_of(entry, F, call, xml, decl, lcfg):
         for xp, lb in sorted(xml.get(u, {}).items()):
             xmls.setdefault(xp, lb)
             shape.add((d + 1, label(u), lb))
+            dshape.add((d + 1, label(u, True), lb))
         if types.get(methods[u]["type"], {}).get("origin") == "COM" and u != entry:
             continue  # 공통 클래스는 넣되 더 따라가지 않는다
         for v in sorted(call.get(u, ())):
             if v not in methods:
                 continue
             shape.add((d + 1, label(u), label(v)))
+            dshape.add((d + 1, label(u, True), label(v, True)))
             if v in seen:
                 continue
             if d + 1 > lcfg["max_depth"] or len(seen) >= lcfg["max_methods"]:
@@ -331,7 +364,7 @@ def chain_of(entry, F, call, xml, decl, lcfg):
                 continue
             seen[v] = d + 1
             todo.append(v)
-    return set(seen), xmls, shape, maxd, trunc
+    return set(seen), xmls, shape, maxd, trunc, dshape
 
 
 def shape_text(shape):
@@ -399,6 +432,8 @@ def compute(F, cfg, screens=None, sp_of=None, bp_of=None, log=lambda s: None):
     types, methods = F["types"], F["methods"]
     sp_of, bp_of = sp_of or {}, bp_of or {}
     call, xml, decl, ctx_rows, disp, multi = build_edges(F, lcfg)
+    items = F.pop("_items", {})
+    counts = label_counts(types) if lcfg.get("label_by", "common") == "common" else None
     called = {v for u in call for v in call[u]}
     log("  호출 연결 %d, XML 값 연결 메서드 %d, 선언 클래스 %d" % (sum(len(v) for v in call.values()), len(xml), len(decl)))
     chains = []
@@ -410,13 +445,15 @@ def compute(F, cfg, screens=None, sp_of=None, bp_of=None, log=lambda s: None):
         if not call.get(uk) and not xml.get(uk):
             lone += 1
             continue
-        ms, xs, shape, depth, trunc = chain_of(uk, F, call, xml, decl, lcfg)
+        ms, xs, shape, depth, trunc, dshape = chain_of(uk, F, call, xml, decl, lcfg, counts)
         if len(ms) < 2 and not any(not lb.startswith("XML선언") for lb in xs.values()):
             lone += 1
             continue
         cls = sorted({methods[m]["type"] for m in ms})
         chains.append({"entry": uk, "type": methods[uk]["type"], "area": types[methods[uk]["type"]]["area"],
                        "methods": ms, "xml": xs, "shape": frozenset(shape), "depth": depth, "trunc": trunc,
+                       "dshape": frozenset(dshape), "dlabel": node_label(methods[uk]["type"], types),
+                       "items": sum((items.get(m, Counter()) for m in sorted(ms)), Counter()),
                        "classes": [c for c in cls if types.get(c, {}).get("origin") != "COM"],
                        "com": [c for c in cls if types.get(c, {}).get("origin") == "COM"],
                        "multi": sum(len(multi.get(m, ())) for m in ms),
@@ -496,6 +533,7 @@ def compute(F, cfg, screens=None, sp_of=None, bp_of=None, log=lambda s: None):
             glue[chains[ix[0]]["wu"]][k] = len(ix)
     log("  연계 패턴 %d, 작업 묶음 %d, 공유 자원 %d" % (len(pats), len(order), len(shared)))
     return {"call": call, "xml": xml, "decl": decl, "ctx_rows": ctx_rows, "disp": disp, "chains": chains, "pats": pats,
+            "counts": counts,
             "order": order, "use": use, "shared": shared, "glue": glue, "lone": lone}
 
 
@@ -539,7 +577,9 @@ def run(out, cfg, quiet=False):
                                "; ".join(sorted(c["xml"])), "; ".join(c["com"]), shape_text(c["shape"]),
                                cnt(sp_of.get(m) for m in ms), cnt(bp_of.get(m) for m in ms),
                                "; ".join(c["evidence"]) or NONE, "; ".join(c["screens"]), c["generated"],
-                               c["multi"], c["cut"]))
+                               c["multi"], c["cut"], shape_text(c["dshape"]), len({v for v, _ in c["items"]})))
+        for (v, ctx), n in sorted(c["items"].items()):
+            T["lp_data_items"].append((c["entry"], v, ctx, n))
         for f, v, how in sorted(set(c["screen_hits"])):
             T["lp_screen_links"].append((f, v, c["entry"], how))
     T["lp_screen_links"].sort()
@@ -548,7 +588,16 @@ def run(out, cfg, quiet=False):
                                  cnt(node_label(methods[m]["type"], types) for c in p["chains"] for m in c["methods"]),
                                  cnt(sp_of.get(c["entry"]) for c in p["chains"]),
                                  cnt(bp_of.get(c["entry"]) for c in p["chains"]), p["chains"][0]["entry"],
-                                 sum(1 for c in p["chains"] if not c["evidence"])))
+                                 sum(1 for c in p["chains"] if not c["evidence"]),
+                                 len({c["dshape"] for c in p["chains"]}), _detail_top(p["chains"])))
+    iu = defaultdict(list)
+    for c in chains:
+        for v, ctx in c["items"]:
+            iu[v].append((c, ctx))
+    for v in sorted(iu, key=lambda v: (-len({id(c) for c, _ in iu[v]}), v)):
+        cs = {id(c): c for c, _ in iu[v]}.values()
+        T["lp_items"].append((v, len(cs), len({c["area"] for c in cs}), len({c["wu"] for c in cs}),
+                              "; ".join(sorted({ctx for _, ctx in iu[v]}))))
     for no, ix in enumerate(order, 1):
         cs = [chains[i] for i in ix]
         ar = sorted({c["area"] or "" for c in cs})
@@ -590,7 +639,13 @@ def run(out, cfg, quiet=False):
         ("LP-i", "구현 여럿으로 갈린 호출이 있는 줄기 / 끊긴 호출이 있는 줄기 / 생성 코드 진입점", "%d / %d / %d" % (
             sum(1 for c in chains if c["multi"]), sum(1 for c in chains if c["cut"]),
             sum(1 for c in chains if c["generated"])), "보고", "INFO"),
-        ("LP-1~4,6", "합성 정답 대조(줄기·키 접근 배제·패턴·작업 묶음·진입점 근거와 화면)", "jexpat link selftest", "별도", "-"),
+        ("LP-j", "표지 방식 / 세부 모양 수 → 연계 모양 수", "%s / %d → %d" % (
+            "역할·상위 타입 중 많은 쪽" if R["counts"] is not None else "역할", len({c["dshape"] for c in chains}),
+            len({c["shape"] for c in chains})), "보고", "INFO"),
+        ("LP-k", "데이터 항목: 항목 종류 / 항목이 있는 줄기 / 줄기당 항목 수(중앙값)", "%d / %d / %s" % (
+            len(T["lp_items"]), sum(1 for c in chains if c["items"]), _median([len({v for v, _ in c["items"]})
+                                                                              for c in chains if c["items"]])), "보고", "INFO"),
+        ("LP-1~4,6,7", "합성 정답 대조(줄기·키 접근 배제·패턴·작업 묶음·진입점 근거와 화면·데이터 항목)", "jexpat link selftest", "별도", "-"),
         ("LP-5", "사람 판정(상위 연계 패턴·작업 묶음이 실제 전환 단위로 쓸 만한가)", "link/review_lp5.csv", "PENDING", "PENDING"),
     ]
     T["lp_metrics"] = M
@@ -610,7 +665,22 @@ def run(out, cfg, quiet=False):
     return T, M
 
 
-SENS = [("resource_diversity", (0.3, 0.7)), ("min_sites", (2, 5)), ("share_min_areas", (3, 4)), ("max_depth", (4, 12)),
+def _median(xs):
+    xs = sorted(xs)
+    if not xs:
+        return "-"
+    m = len(xs) // 2
+    return str(xs[m]) if len(xs) % 2 else "%g" % ((xs[m - 1] + xs[m]) / 2)
+
+
+def _detail_top(cs, k=3):
+    """패턴 안 진입 클래스의 역할 표지(세부 모양 기준) 상위 k개."""
+    c = Counter(ch["dlabel"] for ch in cs)
+    return "; ".join("%s %d" % kv for kv in sorted(c.items(), key=lambda x: (-x[1], x[0]))[:k]) + (
+        "; 외 %d종" % (len(c) - k) if len(c) > k else "")
+
+
+SENS = [("label_by", ("role",)), ("resource_diversity", (0.3, 0.7)), ("min_sites", (2, 5)), ("share_min_areas", (3, 4)), ("max_depth", (4, 12)),
         ("min_members", (3, 10))]
 
 

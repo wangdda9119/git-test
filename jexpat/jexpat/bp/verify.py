@@ -1,4 +1,5 @@
-"""2단계 합성 정답 대조(BP-1 행위 동일 귀속, BP-2 순서 구분, BP-3 공통 관심사, BP-5 병합 후보 정밀도, BP-8 갈래 구분)와 selftest."""
+"""2단계 합성 정답 대조(BP-1 행위 동일 귀속, BP-2 순서 구분, BP-3 공통 관심사, BP-5 병합 후보 정밀도, BP-8 갈래 구분,
+BP-9 선택 구간: 구성원 절반에만 있는 구간이 갈래로 나뉘지 않고 한 주 관용구에 들며 그 관용구에 선택 칸이 표시됨)와 selftest."""
 import hashlib
 import json
 import os
@@ -28,6 +29,7 @@ def verify(out, manifest_path):
         bp[_key(uid)] = b
         sp[_key(uid)] = s
     conc = {r[0]: r[1] for r in con.execute("select event, verdict from bp_concerns").fetchall()}
+    nopt = dict(con.execute("select pattern_id, optional from bp_patterns").fetchall())
     merges = []
     for (sps,) in con.execute("select sp_patterns from bp_merge order by group_no").fetchall():
         names = sorted(x.split(" (", 1)[0] for x in sps.split("; ") if x)
@@ -77,9 +79,22 @@ def verify(out, manifest_path):
     br = truth.get("branches", [])
     bok = sum(1 for a, b in br if main.get(a) and main.get(b) and main[a] != main[b])
     bp8 = bok / len(br) if br else None
-    res = {"pass": bp1 >= 0.85 and bp2 >= 0.9 and bp3a >= 0.9 and bp3b <= 0.05 and (bp5 is None or bp5 >= 0.7)
+    o_ok = o_n = 0
+    o_main = {}
+    for fam in truth.get("optional", []):
+        ms = [m for m in truth["members"] if m["family"] == fam and m["variation"] in SAME]
+        c = Counter(bp.get((m["type_fqn"], m["method"])) for m in ms)
+        c.pop(None, None)
+        top = c.most_common(1)[0][0] if c else None
+        o_main[fam] = top
+        o_n += len(ms)
+        o_ok += sum(1 for m in ms if top and bp.get((m["type_fqn"], m["method"])) == top)
+    bp9 = o_ok / o_n if o_n else None
+    bp9m = all(o_main[f] and nopt.get(o_main[f], 0) > 0 for f in o_main) if o_main else None
+    ok9 = bp9 is None or (bp9 >= 0.9 and bp9m)
+    res = {"pass": ok9 and bp1 >= 0.85 and bp2 >= 0.9 and bp3a >= 0.9 and bp3b <= 0.05 and (bp5 is None or bp5 >= 0.7)
            and (bp8 is None or bp8 >= 1.0),
-           "BP-1": bp1, "BP-2": bp2, "BP-3a": bp3a, "BP-3b": bp3b, "BP-5": bp5, "BP-8": bp8}
+           "BP-1": bp1, "BP-2": bp2, "BP-3a": bp3a, "BP-3b": bp3b, "BP-5": bp5, "BP-8": bp8, "BP-9": bp9, "BP-9m": 1.0 if bp9m else 0.0 if bp9m is not None else None}
     L = ["# 2단계 selftest (합성 정답 대조)\n", "| ID | 항목 | 값 | 기준 | 판정 |", "|---|---|---|---|---|"]
     pf = lambda ok: "PASS" if ok else "FAIL"
     L.append("| BP-1 | 순서는 같고 모양만 다른 변형이 같은 주 관용구에 든 비율 | %.3f | ≥ 0.85 | %s |" % (bp1, pf(bp1 >= 0.85)))
@@ -98,6 +113,10 @@ def verify(out, manifest_path):
     if bp8 is not None:
         L.append("| BP-8 | 호출 하나만 다른 갈래 짝이 서로 다른 주 관용구로 갈린 비율 | %.3f (%d/%d) | = 1.00 | %s |" % (
             bp8, bok, len(br), pf(bp8 >= 1.0)))
+    if bp9 is not None:
+        L.append("| BP-9 | 선택 구간 가족(절반에만 구간 있음)이 한 주 관용구에 든 비율 | %.3f (%d/%d) | ≥ 0.90 | %s |" % (
+            bp9, o_ok, o_n, pf(bp9 >= 0.9)))
+        L.append("| BP-9m | 그 주 관용구에 선택 칸이 표시됨 | %s | 예 | %s |" % ("예" if bp9m else "아니오", pf(bp9m)))
     L.append("| 참고 | 심어 둔 병합 짝 중 찾은 것 | %d/%d | - | INFO |" % (len(found_groups), len(want_groups)))
     for g in sorted(want_groups):
         if g not in found_groups:

@@ -64,12 +64,14 @@ def write_report(bdir, T, pats, units, bcfg, top=30):
         if r[13]:
             a("- 갈래: %s" % r[13])
         if r[14]:
-            a("- 같은 묶음에서 나온 형제 패턴: %s" % r[14])
+            a("- 같은 묶음에서 나온 형제 패턴: %s (형제 묶음 %d)" % (r[14], r[17]))
+        if r[15]:
+            a("- 선택 칸 %d개: 구성원 일부에만 있는 이벤트. 관용구 일치에는 쓰지 않음" % r[15])
         if r[12] != r[5]:
             a("- 길이: %d (덩어리 펼치면 %d)" % (r[5], r[12]))
         a("- 1단계 패턴 분포: %s" % r[7])
         a("\n```")
-        for i, ev in enumerate(p["idiom"], 1):
+        for i, ev in enumerate(p.get("display") or p["idiom"], 1):
             a("%2d. %s" % (i, ev))
         a("```")
         for u in p["units"][:bcfg["examples"]]:
@@ -77,9 +79,18 @@ def write_report(bdir, T, pats, units, bcfg, top=30):
         a("")
     a("\n## 5. 행위 패턴 (단위 많은 순 상위 %d, 전체: csv/bp_patterns.csv)\n" % top)
     a("한 묶음 안에서 특정 칸의 값이 둘 이상으로 갈리고(각 구성원 %s 이상) 그 값이 관용구에 못 들었으면, 값 조합마다 하위 관용구(갈래)를 "
-      "따로 만든다. 단위는 자기를 더 많이 설명하는 관용구(덮는 비율이 큰 것)에 든다.\n" % _pct(bcfg["branch_min_share"]))
+      "따로 만든다. 단위는 자기를 더 많이 설명하는 관용구(덮는 비율이 큰 것)에 든다. 갈리는 값이 '어떤 이벤트 / 없음'뿐이면 갈래로 나누지 않고 "
+      "`(선택) 이벤트 (가진 비율)`로 적는다(같은 흐름에 한 구간이 더 붙은 것).\n" % _pct(bcfg["branch_min_share"]))
     for p, r in idi[:top]:
         show(p, r)
+    a("## 5-1. 형제 묶음 (한 묶음에서 갈래로 나뉜 패턴들)\n")
+    a("같은 묶음에서 나온 패턴을 한 줄로 모았다. 공통 관용구 = 묶음 구성원 %s 이상이 가진 칸. 차이 = 패턴마다 갈래 칸의 값.\n" % _pct(bcfg["required_ratio"]))
+    fam = T.get("bp_families", [])
+    if fam:
+        a(_tbl(["묶음", "패턴 수", "단위 합", "공통 관용구 길이", "패턴(단위)", "차이"], [(r[0], r[1], r[2], r[3], r[5], r[6]) for r in fam]))
+    else:
+        a("해당 없음")
+    a("")
     a("## 6. 복사 의심 (덩어리를 펼친 길이 %d 이상 · 업무영역 1곳)\n" % bcfg["copy_min_len"])
     a("관용구라기보다 한 업무영역 안에서 메서드를 통째로 복사한 것으로 보이는 패턴. 따로 표시만 한다.\n")
     if cpy:
@@ -95,7 +106,7 @@ def write_report(bdir, T, pats, units, bcfg, top=30):
     a("\n후보는 제시만 한다. 실제 병합·분할은 검수에서 정한다.")
     a("\n## 9. 산출물\n")
     a(_tbl(["파일", "내용"], [
-        ("behavior.duckdb / csv/", "bp_units(단위별 전체·핵심 이벤트, SP·BP 소속), bp_patterns(kind·갈래·형제 포함), bp_blocks, bp_concerns, bp_sp_cross, bp_merge(묶음), bp_metrics"),
+        ("behavior.duckdb / csv/", "bp_units(단위별 전체·핵심 이벤트, SP·BP 소속), bp_patterns(kind·갈래·형제·선택 칸·보여 줄 줄 포함), bp_families(형제 묶음), bp_blocks, bp_concerns, bp_sp_cross, bp_merge(묶음), bp_metrics"),
         ("rules.json", "관용구 판별 규칙(공통 관심사 목록 포함)"),
         ("table_hashes.json", "결정성 확인용 표 해시"),
     ]))
@@ -104,6 +115,7 @@ def write_report(bdir, T, pats, units, bcfg, top=30):
     a("- 익명 클래스 몸체 안의 호출은 이벤트에 넣지 않는다(1단계와 같이 한 덩어리로 본다).")
     a("- 한 줄 안의 호출은 괄호가 닫히는 순서(인자 안 호출 먼저)로 놓는다. `a && b()`처럼 조건에 따라 실행되지 않는 호출도 이벤트에 들어간다.")
     a("- 여러 관용구가 맞으면 덮는 비율이 큰(더 구체적인) 것을 고른다. 계획서 BP-R6(길이 × 지지도 최대)과 다르다.")
+    a("- 선택 칸·갈래는 묶음 중심 줄을 기준으로 맞춰 본다. 끼인 구간은 위치와 이벤트가 정확히 같아야 같은 선택 구간으로 센다.")
     a("- 반복 덩어리는 이벤트 줄이 정확히 같을 때만 접는다. 중간에 한 칸이라도 다르면 접지 않는다.")
     a("- 계획서의 closed 순차 패턴 마이닝(BIDE) 대신 1단계와 같은 묶기 방식을 썼다. 관용구는 '묶음 구성원 대부분이 가진 이벤트 순서'다.")
     p = os.path.join(bdir, "report.md")

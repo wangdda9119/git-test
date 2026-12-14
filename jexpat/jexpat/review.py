@@ -25,7 +25,7 @@ def write_bp7(bdir, pats, T, top=20):
     rows = []
     for p, r in list(zip(pats, T["bp_patterns"]))[:top]:
         ex = " / ".join("%s (%s:%d)" % (u["unit_id"].split("#", 1)[-1], u["path"], u["line"]) for u in p["units"][:3])
-        rows.append(("행위 패턴", r[0], r[2], " → ".join(p["idiom"]), ex))
+        rows.append(("행위 패턴", r[0], r[2], " → ".join(p.get("display") or p["idiom"]), ex))
     return _write(os.path.join(bdir, "review_bp7.csv"), rows,
                   "BP-7 사람 검수: 이 관용구가 업무 흐름으로 의미 있는 묶음인가? 판정 칸에 예/아니오/모름. 두 사람이 따로 채우면 일치도도 낸다")
 

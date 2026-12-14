@@ -1,6 +1,7 @@
 """2단계 합성 정답 코퍼스. 지어낸 외부 라이브러리(ext.lib.*)만 쓴다. 특정 프레임워크를 흉내 내지 않는다.
 
-- 행위 가족 9개 × 12개(B6A·B6B는 호출 하나만 다른 갈래 짝). 가족마다 '부르는 순서'가 정해져 있다.
+- 행위 가족 10개 × 12개(B6A·B6B는 호출 하나만 다른 갈래 짝). 가족마다 '부르는 순서'가 정해져 있다.
+- B7(0.5.0): 구성원 절반에만 호출 2개짜리 구간(OPTIONAL)이 중간에 더 있다 → 갈래로 나뉘지 않고 한 주 관용구여야 함(BP-9).
 - 구성원 변형:
     plain  그대로
     extra  관계없는 문장 1개 끼움                 → 같은 주 관용구여야 함(BP-1)
@@ -78,7 +79,21 @@ FAMILIES = {
             "out.put({STR}, r.body());",
             "c.close();",
             "return r;"],
+    # 선택 구간 가족: '{OPT}' 자리에 구성원 절반만 OPTIONAL을 넣는다
+    "B7": ["Conn c = Conn.open({STR});",
+           "Object h = store.head({STR});",
+           "String a = fmt.trim(in.get({STR}));",
+           "Object v = store.pick({STR}, a);",
+           "store.lock(v);",
+           "{OPT}",
+           "int k = store.save({STR}, v);",
+           "store.unlock(v);",
+           "out.put({STR}, k);",
+           "out.flag({STR});",
+           "c.close();",
+           "return v;"],
 }
+OPTIONAL = {"B7": ["store.verify({STR}, v);", "out.note({STR});"]}
 BRANCH = [("B6A", "B6B")]
 # 호출이 없는 준비 문장. 1단계가 가족을 패턴으로 묶을 만큼 메서드를 길게 하려고 모든 가족 앞에 붙인다(이벤트는 생기지 않음).
 FILLER = ["int f1 = {NUM};", "boolean f2 = false;", "long f3 = {NUM}L;", "double f4 = {NUM}.5;", "char f5 = 'x';"]
@@ -118,9 +133,15 @@ class Gen:
                 got.append(label)
         return got
 
-    def member(self, fam, var):
+    def member(self, fam, var, opt=False):
         r = self.r
-        body = [self.fill(s) for s in FILLER + FAMILIES[fam]]
+        stm = []
+        for s in FAMILIES[fam]:
+            if s == "{OPT}":
+                stm += OPTIONAL[fam] if opt else []
+            else:
+                stm.append(s)
+        body = [self.fill(s) for s in FILLER + stm]
         if var == "swap":
             i, j = (x + len(FILLER) for x in SWAP[fam])
             body[i], body[j] = body[j], body[i]
@@ -163,7 +184,8 @@ def generate(dest, manifest_path, seed=20261209, per_family=12, n_noise=150):
     r = g.r
     classes = {}
     truth = {"families": {k: {"statements": v, "group": GROUP.get(k, k)} for k, v in FAMILIES.items()},
-             "members": [], "concerns": sorted({x[2] for x in INJECT}), "branches": BRANCH, "seed": seed}
+             "members": [], "concerns": sorted({x[2] for x in INJECT}), "branches": BRANCH,
+             "optional": sorted(OPTIONAL), "seed": seed}
     for fam in FAMILIES:
         vs = list(VARIATIONS[:per_family])
         if fam not in SWAP:
@@ -172,10 +194,11 @@ def generate(dest, manifest_path, seed=20261209, per_family=12, n_noise=150):
             area = AREAS[(k + r.randint(0, 7)) % len(AREAS)]
             cls = "Svc%s%d" % (r.choice(WORDS).capitalize(), r.randint(1, 99))
             mname = "do%s%s%d" % (fam, r.choice(WORDS).capitalize(), k)
-            body = g.member(fam, var)
+            opt = fam in OPTIONAL and k % 2 == 1
+            body = g.member(fam, var, opt)
             inj = g.inject(body, 0 if var == "wrap" else len(FILLER))
             classes.setdefault((area, cls), []).append((mname, body))
-            truth["members"].append({"family": fam, "variation": var, "injected": inj,
+            truth["members"].append({"family": fam, "variation": var, "injected": inj, "optional": opt,
                                      "type_fqn": "org.sample.app.%s.%s" % (area, cls), "method": mname})
     for k in range(n_noise):
         area = r.choice(AREAS)

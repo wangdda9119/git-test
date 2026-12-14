@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jexpat"
-version = "0.4.1"
+version = "0.5.0"
 description = "Java 소스 AS-IS 분석 도구 - 기본(fnd)·1단계 구조 패턴(pattern)·2단계 행위 패턴(behavior) CLI"
 requires-python = ">=3.9"
 dependencies = [

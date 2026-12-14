@@ -7,7 +7,7 @@ import copy
 
 import yaml
 
-TOOL_VERSION = "0.4.1"
+TOOL_VERSION = "0.5.0"
 SCHEMA_VERSION = "fnd-1.1"
 
 FND = {
@@ -109,6 +109,7 @@ BEHAVIOR = {
 }
 
 LINK = {
+    "label_by": "common",
     "resource_diversity": 0.5,
     "min_sites": 3,
     "share_min_areas": 2,

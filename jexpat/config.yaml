@@ -110,6 +110,7 @@ behavior:
   seed: 20261205
 
 link:
+  label_by: common        # common: 역할·상위 타입 중 클래스가 더 많은 쪽 / role: 역할만(0.4.x 방식)
   resource_diversity: 0.5
   min_sites: 3
   share_min_areas: 2

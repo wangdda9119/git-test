@@ -49,7 +49,7 @@ def add_commands(sub, common):
     r.add_argument("-o", "--out", default="jexpat_out")
     r.add_argument("-j", "--jobs", type=int, default=1)
     r.set_defaults(func=_run)
-    st = sub.add_parser("selftest", parents=[common], help="정답을 아는 합성 코드로 확인(LP-1~4, LP-6)")
+    st = sub.add_parser("selftest", parents=[common], help="정답을 아는 합성 코드로 확인(LP-1~4, LP-6, LP-7)")
     st.add_argument("--keep", help="합성 코드·결과를 지우지 않고 이 폴더에 남긴다")
     st.add_argument("--seed", type=int)
     st.set_defaults(func=_selftest)

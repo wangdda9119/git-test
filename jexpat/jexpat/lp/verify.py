@@ -4,6 +4,8 @@ LP-2 키 접근 배제: 항목 이름 정의 XML이 줄기에 섞인 비율
 LP-3 패턴 묶기: 같은 가족 줄기가 같은 연계 패턴에 든 비율 / 패턴 안에 다른 가족이 섞이지 않은 비율 / 가족마다 다른 패턴
 LP-4 작업 묶음: 거래 두 개씩 짝지어, 같은 모듈이면 같은 묶음·다른 모듈이면 다른 묶음인 비율
 LP-6 진입점 근거·화면: 화면 연결 정밀도·재현율, 근거 없게 심은 메서드의 '근거 없음' 표시, 근거 있는 진입점의 오표시
+LP-7 데이터 항목: 거래 줄기의 항목 이름 목록이 정답(닿는 메서드가 꺼내는 항목 이름)과 같은 비율
+(F4 가족은 이름 끝 단어가 제각각이라 표지 규칙이 이름만 보면 LP-3a가 떨어진다)
 """
 import hashlib
 import json
@@ -29,6 +31,11 @@ def verify(out, manifest_path):
         rows[(et, name)] = {"lp": lp, "wu": wu, "classes": set(filter(None, (cls or "").split("; "))) | set(
             filter(None, (com or "").split("; "))), "xml": set(filter(None, (xs or "").split("; "))),
             "ev": ev or "", "screens": set(filter(None, (scr or "").split("; ")))}
+    items = defaultdict(set)
+    for eu, it in con.execute("select entry_unit, item from lp_data_items").fetchall():
+        items[eu].add(it)
+    for eu, et in con.execute("select entry_unit, entry_type from lp_chains").fetchall():
+        rows[(et, eu.rsplit("#", 1)[-1].split("(")[0])]["items"] = items.get(eu, set())
     con.close()
     shared = set(truth["shared_classes"])
     E = truth["entries"]
@@ -100,10 +107,21 @@ def verify(out, manifest_path):
     live_bad = sum(1 for e in E if rows.get((e["type_fqn"], e["method"]), {}).get("ev") == "근거 없음")
     lp6d = dead_ok / len(dead) if dead else None
     lp6l = live_bad / len(E)
+    it_ok, it_bad = 0, []
+    for e in E:
+        r = rows.get((e["type_fqn"], e["method"]))
+        got_i = r["items"] if r else set()
+        if got_i == set(e.get("items", [])):
+            it_ok += 1
+        else:
+            it_bad.append((e["module"], "%s#%s" % (e["type_fqn"], e["method"]),
+                           "항목 +%s -%s" % (sorted(got_i - set(e["items"])), sorted(set(e["items"]) - got_i))))
+    lp7 = it_ok / len(E)
+    miss += it_bad
     ok6 = (lp6p is None or lp6p >= 0.95) and (lp6r is None or lp6r >= 0.9) and (lp6d is None or lp6d >= 0.9) and lp6l <= 0.05
-    res = {"pass": ok6 and lp1 >= 0.9 and lp2 <= 0.05 and lp3r >= 0.9 and lp3p >= 0.95 and distinct and lp4 >= 0.95,
+    res = {"pass": ok6 and lp1 >= 0.9 and lp2 <= 0.05 and lp3r >= 0.9 and lp3p >= 0.95 and distinct and lp4 >= 0.95 and lp7 >= 0.9,
            "LP-1": lp1, "LP-2": lp2, "LP-3r": lp3r, "LP-3p": lp3p, "LP-4": lp4,
-           "LP-6p": lp6p, "LP-6r": lp6r, "LP-6d": lp6d, "LP-6l": lp6l}
+           "LP-6p": lp6p, "LP-6r": lp6r, "LP-6d": lp6d, "LP-6l": lp6l, "LP-7": lp7}
     pf = lambda ok: "PASS" if ok else "FAIL"
     L = ["# 3단계 selftest (합성 정답 대조)\n", "| ID | 항목 | 값 | 기준 | 판정 |", "|---|---|---|---|---|"]
     L.append("| LP-1 | 거래 줄기가 정답 클래스·XML과 같은 비율 | %.3f (%d/%d) | ≥ 0.90 | %s |" % (lp1, ok1, len(E), pf(lp1 >= 0.9)))
@@ -123,6 +141,7 @@ def verify(out, manifest_path):
         f3(lp6d), dead_ok, len(dead), pf(lp6d is None or lp6d >= 0.9)))
     L.append("| LP-6d | 근거를 심은 진입점을 '근거 없음'으로 잘못 적은 비율 | %.3f (%d/%d) | ≤ 0.05 | %s |" % (
         lp6l, live_bad, len(E), pf(lp6l <= 0.05)))
+    L.append("| LP-7 | 거래 줄기의 데이터 항목이 정답과 같은 비율 | %.3f (%d/%d) | ≥ 0.90 | %s |" % (lp7, it_ok, len(E), pf(lp7 >= 0.9)))
     L.append("| 참고 | 공용 코드 조회 XML이 든 줄기 | %d/%d | - | INFO |" % (
         sum(1 for e in E if rows.get((e["type_fqn"], e["method"])) and set(truth.get("shared_xml", [])) & rows[(e["type_fqn"], e["method"])]["xml"]), len(E)))
     L.append("| 참고 | 정답표 봉인 해시 일치 | %s | 일치 | %s |" % (sealed, "PASS" if sealed else "확인 불가" if sealed is None else "FAIL"))
