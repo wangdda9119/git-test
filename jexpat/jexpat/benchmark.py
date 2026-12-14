@@ -132,6 +132,11 @@ def run_all(cdir, out, only, jobs, base_cfg):
         sp_run(o2, cfg, quiet=True)
         bp_run(o2, cfg, quiet=True)
         lp_run(o2, cfg, quiet=True)
+        from .report_html import build as html_build, content_key
+        r1, r2 = html_build(o1), html_build(o2)
+        same = bool(r1 and r2) and content_key(o1) == content_key(o2)
+        rows.append((name, "G-R", "통합 보고서 report.html 생성, 2회 내용 동일(처리 시간이 든 측정값 제외)", "gate",
+                     "동일" if same else ("없음" if not (r1 and r2) else "다름"), "동일", "PASS" if same else "FAIL", ""))
         h1, h2 = _hashes(o1), _hashes(o2)
         diff = sorted(k for k in h1 if h1[k] != h2.get(k))
         rows.append((name, "G0", "결정성: 2회 실행(병렬 %d / 단일) 기본·패턴·행위·연계 표 해시 동일" % jobs, "gate",

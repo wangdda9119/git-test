@@ -16,6 +16,8 @@ def _run(a, cfg):
     for m in M:
         print("%-7s %-52s %-28s %s" % (m[0], m[1], m[2], m[4]))
     print("산출 폴더: %s" % os.path.abspath(os.path.join(a.out, "link")))
+    from ..report_html import safe_build
+    safe_build(a.out)
 
 
 def run_all(root, out, cfg, a):

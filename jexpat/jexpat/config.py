@@ -7,7 +7,7 @@ import copy
 
 import yaml
 
-TOOL_VERSION = "0.5.0"
+TOOL_VERSION = "0.5.1"
 SCHEMA_VERSION = "fnd-1.1"
 
 FND = {

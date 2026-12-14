@@ -9,6 +9,7 @@
   jexpat link run [소스] -o OUT         3단계 연계 패턴(소스를 주면 기본 단계부터. 1·2단계 결과가 있으면 함께 적음)
   jexpat link selftest                  3단계 합성 정답 확인
   jexpat all 소스 -o OUT                구현된 단계를 순서대로 전부
+  jexpat report -o OUT                  통합 보고서 report.html 다시 만들기(있는 단계 결과로)
   jexpat bench fetch|run                공개 코드로 범용 테스트
   jexpat config init [경로]             기본 설정 파일 작성
   (호환) jexpat run 소스 = jexpat fnd run 소스
@@ -45,9 +46,21 @@ def _all(a, cfg):
         s.run_all(a.root, a.out, cfg, a)
         done.append(s.NAME)
     print("실행한 단계: %s\n산출 폴더: %s" % (", ".join(done), os.path.abspath(a.out)))
+    from .report_html import safe_build
+    safe_build(a.out)
     print("보고서: %s" % ", ".join(os.path.join(a.out, *x) for x in (("report.md",), ("pattern", "report.md"),
                                                                     ("behavior", "report.md"),
                                                                     ("link", "report.md"))))
+
+
+def _report(a, cfg):
+    from .report_html import build
+    p = build(a.out)
+    if not p:
+        print("단계 결과(fnd.duckdb 등)가 없습니다: %s" % os.path.abspath(a.out))
+        return 1
+    print("통합 보고서: %s" % os.path.abspath(p))
+    return 0
 
 
 def _bench(a, cfg):
@@ -80,6 +93,9 @@ def build_parser():
     al.add_argument("-o", "--out", default="jexpat_out")
     al.add_argument("-j", "--jobs", type=int, default=1)
     al.set_defaults(func=_all)
+    rp = sub.add_parser("report", parents=[common], help="통합 보고서 report.html 다시 만들기")
+    rp.add_argument("-o", "--out", default="jexpat_out")
+    rp.set_defaults(func=_report)
     b = sub.add_parser("bench", parents=[common], help="공개 코드로 범용 테스트")
     b.add_argument("action", choices=["fetch", "run"])
     b.add_argument("--corpora", default="bench_corpora", help="코퍼스 폴더(기본 ./bench_corpora)")
