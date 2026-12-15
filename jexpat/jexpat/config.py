@@ -7,7 +7,7 @@ import copy
 
 import yaml
 
-TOOL_VERSION = "0.6.0"
+TOOL_VERSION = "0.6.1"
 SCHEMA_VERSION = "fnd-1.1"
 
 FND = {
@@ -135,6 +135,7 @@ ASSET = {
     "accessor_max_stmts": 1,
     "properties_exts": [".properties"],
     "max_sql_text": 4000,
+    "table_strip_schema": True,      # 테이블 이름 앞 소유자(스키마) 이름을 떼고 합쳐 센다(SCH.TB와 TB를 같은 테이블로)
 }
 
 DEFAULTS = {"fnd": FND, "pattern": PATTERN, "behavior": BEHAVIOR, "link": LINK, "asset": ASSET}

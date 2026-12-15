@@ -5,13 +5,14 @@
 
 AS-T1 SQL 찾기: 심은 SQL을 찾은 비율(재현율) / 심은 '사람 문장'을 SQL로 잘못 본 수
 AS-T2 테이블·동작: 찾은 SQL의 테이블·C/R/U/D가 정답과 같은 비율
-AS-T3 메서드 잇기: SQL이 정답 메서드와 이어진 비율(XML 값 연결, 메서드 안, 상수 사용)
+AS-T3 메서드 잇기: SQL이 정답 메서드와 이어진 비율(XML 값 연결, 이웃 요소 이름표, 메서드 안, 상수 사용)
 AS-T4 진입점 CRUD: 진입점별 테이블·동작이 정답과 같은 비율
 AS-T5 라이브러리: jar 사용 파일 수·버전, 빌드 설정 버전 치환, groupId 일치
 AS-T6 복잡도: 순환 복잡도·최대 중첩이 정답과 같은 비율
 AS-T7 닿지 않는 코드: 심은 미사용 메서드를 찾은 비율 / 근거 있는 메서드를 잘못 넣은 수
 AS-T8 외부 연동: 심은 연동 지점(소켓·파일·IP·URL·DB 주소·경로)을 찾은 비율
-AS-T9 약어 사전: 심은 조각→낱말 정답과 같은 비율
+AS-T9 약어 사전: 심은 조각→낱말 정답과 같은 비율 / 묶음 주석으로 낱말을 잘못 만든 수 / '항목명 : 값' 주석
+AS-T2s 소유자 이름(SCH.TB)이 붙은 테이블과 안 붙은 테이블을 하나로 셈
 """
 import os
 import shutil
@@ -19,6 +20,8 @@ import tempfile
 import zipfile
 
 N_STMT = 24
+N_ONE = 12
+QB = "res/qbook/cust.xml"
 OPS = [("SELECT a.k, b.v FROM TB_A a JOIN TB_B b ON a.k = b.k WHERE a.k = #{k}", {("TB_A", "R"), ("TB_B", "R")}),
        ("INSERT INTO TB_C (k, v) VALUES (#{k}, #{v})", {("TB_C", "C")}),
        ("UPDATE TB_D SET v = #{v} WHERE k = #{k}", {("TB_D", "U")}),
@@ -43,21 +46,47 @@ def generate(root):
         if i == 5:
             L.append('  <q key="cust.op%d">UPDATE TB_D SET v = 1' % i)
             L.append('    <when test="x">, w = #{w}</when> WHERE k = #{k}</q>')
-            T["sql"][("XML", line)] = {("TB_D", "U")}
-            T["units"][("XML", line)] = "op%d" % i
+            T["sql"][("XML", QB, line)] = {("TB_D", "U")}
+            T["units"][("XML", QB, line)] = "op%d" % i
             line += 2
             continue
         if i == 6:
             sql = "SELECT * FROM TB_A WHERE ${col} = 1 AND ROWNUM &lt; 10"
             tabs = {("TB_A", "R")}
         L.append('  <q key="cust.op%d">%s</q>' % (i, sql))
-        T["sql"][("XML", line)] = tabs
-        T["units"][("XML", line)] = "op%d" % i
+        T["sql"][("XML", QB, line)] = tabs
+        T["units"][("XML", QB, line)] = "op%d" % i
         line += 1
     L.append('  <note key="cust.memo">Select the right one from the list.</note>')
     L.append("</qbook>")
-    _w(root, "res/qbook/cust.xml", "\n".join(L) + "\n")
+    _w(root, QB, "\n".join(L) + "\n")
     T["nonsql"].append("Select the right one from the list.")
+    # --- XML SQL 2: 이름표가 SQL 요소 밖의 이웃 요소에 있는 꼴(파일 하나에 SQL 하나 / 묶음 파일)
+    #     테이블 이름 앞에 소유자 이름이 붙은 것과 안 붙은 것을 섞는다(같은 테이블로 세야 함)
+    for i in range(N_ONE):
+        rel = "res/qset/ITM_RD_%02d.xml" % i
+        tb = "APP.TB_M" if i % 2 == 0 else "TB_M"
+        _w(root, rel, '<?xml version="1.0" encoding="UTF-8"?>\n<unit>\n  <code>ITM_RD_%02d</code>\n'
+                      '  <body>SELECT m.x FROM %s m WHERE m.k = :k</body>\n</unit>\n' % (i, tb))
+        T["sql"][("XML", rel, 4)] = {("TB_M", "R")}
+        T["units"][("XML", rel, 4)] = "rd%d" % i
+    E = ['<?xml version="1.0" encoding="UTF-8"?>', "<entries>"]
+    for i in range(N_ONE):
+        E += ["  <entry>", "    <code>ITM_WR_%02d</code>" % i,
+              "    <body>UPDATE TB_N SET v = :v WHERE k = %d</body></entry>" % i]
+        T["sql"][("XML", "res/qset/ITM_WR.xml", 5 + 3 * i)] = {("TB_N", "U")}
+        T["units"][("XML", "res/qset/ITM_WR.xml", 5 + 3 * i)] = "wr%d" % i
+    E.append("</entries>")
+    _w(root, "res/qset/ITM_WR.xml", "\n".join(E) + "\n")
+    M = ["package zz.item;", "", "import zz.core.Loader;", "", "public class ItemStore {",
+         "    private Loader loader = new Loader();"]
+    for i in range(N_ONE):
+        M += ["    public Object rd%d(Object p) {" % i, '        return loader.load("ITM_RD_%02d", p);' % i, "    }",
+              "    public Object wr%d(Object p) {" % i, '        return loader.load("ITM_WR_%02d", p);' % i, "    }"]
+    M.append("}")
+    _w(root, "src/zz/item/ItemStore.java", "\n".join(M) + "\n")
+    _w(root, "src/zz/core/Loader.java", "package zz.core;\n\npublic class Loader {\n"
+                                        "    public Object load(String id, Object p) {\n        return p;\n    }\n}\n")
     # --- 공용 실행기
     _w(root, "src/zz/core/Runner.java", """package zz.core;
 
@@ -235,7 +264,16 @@ public class NetLink {
     # --- 약어 사전(주석 짝)
     _w(root, "src/zz/cust/CustInfo.java", """package zz.cust;
 
+/**
+ * 업무명 : 고객 정보
+ */
 public class CustInfo {
+    private String fixRt1m; // 기본금리
+    private String fixRt3m; // 기본금리
+    private String fixRt6m; // 기본금리
+    private String fixRt12m; // 기본금리
+    private String fixRt24m; // 기본금리
+    private String fixRt36m; // 기본금리
     private String custNo; // 고객번호
     private String custNm; // 고객명
     private String custAddr; // 고객주소
@@ -250,6 +288,8 @@ public class CustInfo {
 }
 """)
     T["terms"] = {"cust": "고객", "no": "번호", "ord": "주문", "cd": "코드"}
+    T["no_terms"] = {"fix", "rt"}  # 한 주석을 여러 식별자가 함께 쓰는 경우: 근거 1개라 낱말로 보지 않음
+    T["label"] = ("CustInfo", "고객 정보")  # '업무명 : 고객 정보' → 값 쪽
     return T
 
 
@@ -257,7 +297,7 @@ def verify(out, T):
     import duckdb
     con = duckdb.connect(os.path.join(out, "asset", "asset.duckdb"), read_only=True)
     q = lambda s: con.execute(s).fetchall()
-    rows = q("select sql_id, src_kind, line, kind, text from asset_sql")
+    rows = q("select sql_id, src_kind, line, kind, text, path from asset_sql")
     tabs = {}
     for sid, op, t in [(r[0], r[2], r[1]) for r in q("select sql_id, table_name, op from asset_sql_tables")]:
         tabs.setdefault(sid, set()).add((t, op))
@@ -265,8 +305,8 @@ def verify(out, T):
     for sid, uk in q("select sql_id, unit_key from asset_sql_units"):
         units.setdefault(sid, set()).add(uk.rsplit("#", 1)[-1].split("(")[0])
     found = {}
-    for sid, src, line, kind, text in rows:
-        key = (src, line) if src == "XML" else (src, kind)
+    for sid, src, line, kind, text, path in rows:
+        key = (src, path, line) if src == "XML" else (src, kind)
         found[key] = sid
     R = {}
     hit = [k for k in T["sql"] if k in found]
@@ -304,6 +344,10 @@ def verify(out, T):
     R["AS-T8"] = sum(1 for cat, needle in T["ext"] if any(c == cat and needle in d for c, d in ext)) / len(T["ext"])
     terms = dict(q("select token, korean from asset_terms"))
     R["AS-T9"] = sum(1 for t, k in T["terms"].items() if terms.get(t) == k) / len(T["terms"])
+    R["AS-T9n"] = len(T["no_terms"] & set(terms))
+    R["AS-T9l"] = dict(q("select identifier, korean from asset_id_comments")).get(T["label"][0]) == T["label"][1]
+    tu = dict(q("select table_name, written_as from asset_table_usage"))
+    R["AS-T2s"] = "APP.TB_M" not in tu and tu.get("TB_M") == "APP.TB_M, TB_M"
     R["_T9"] = {t: terms.get(t) for t in T["terms"]}
     con.close()
     gates = [("AS-T1", "SQL 찾기 재현율", ">=", 1.0), ("AS-T1n", "사람 문장을 SQL로 본 수", "<=", 0),
@@ -311,7 +355,7 @@ def verify(out, T):
              ("AS-T4", "진입점 CRUD 일치", ">=", 1.0), ("AS-T5", "라이브러리 점검", ">=", 1.0),
              ("AS-T6", "복잡도 일치", ">=", 1.0), ("AS-T7", "닿지 않는 메서드 찾기", ">=", 1.0),
              ("AS-T7f", "근거 있는·접근자 메서드 오표시 수", "<=", 0), ("AS-T8", "외부 연동 찾기", ">=", 1.0),
-             ("AS-T9", "약어 사전 일치", ">=", 1.0)]
+             ("AS-T9", "약어 사전 일치", ">=", 1.0), ("AS-T9n", "묶음 주석으로 잘못 만든 낱말 수", "<=", 0)]
     L, ok = ["추가 분석 selftest(합성 정답 대조)"], True
     for k, nm, op, th in gates:
         v = R[k]
@@ -321,6 +365,9 @@ def verify(out, T):
                                                "PASS" if p else "FAIL"))
     L.append("  %-7s %-30s %s  %s" % ("AS-T7w", "클래스 전체 표시", R["AS-T7w"], "PASS" if R["AS-T7w"] else "FAIL"))
     ok &= R["AS-T7w"]
+    for k, nm in (("AS-T2s", "소유자 이름 붙은 테이블 합치기"), ("AS-T9l", "'항목명 : 값' 주석에서 값 쓰기")):
+        L.append("  %-7s %-30s %s  %s" % (k, nm, R[k], "PASS" if R[k] else "FAIL"))
+        ok &= R[k]
     if not ok:
         L.append("  상세: T5=%s T6=%s T9=%s" % (R["_T5"], R["_T6"], R["_T9"]))
     R["pass"] = ok

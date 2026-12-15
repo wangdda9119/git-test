@@ -24,7 +24,7 @@ SCHEMA = {
     "asset_sql_units": [("sql_id", V), ("unit_key", V), ("how", V)],
     "asset_sql_tables": [("sql_id", V), ("table_name", V), ("op", V)],
     "asset_table_usage": [("table_name", V), ("c", I), ("r", I), ("u", I), ("d", I), ("statements", I), ("units", I),
-                          ("entries", I), ("areas", I), ("area_list", V)],
+                          ("entries", I), ("areas", I), ("area_list", V), ("written_as", V)],
     "asset_crud": [("entry_unit", V), ("area", V), ("table_name", V), ("ops", V), ("units", I)],
     "asset_vendor": [("feature", V), ("family", V), ("statements", I), ("units", I)],
     "lib_declared": [("source", V), ("path", V), ("group_id", V), ("artifact_id", V), ("version", V), ("scope", V)],
@@ -75,6 +75,7 @@ _HANGUL = re.compile(r"[가-힣][가-힣0-9]*(?:[ \t]+[가-힣0-9]+)*")
 _SPLIT = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 # 한글 낱말 끝이 이것이면 이름(명사)보다 서술어·조사일 가능성이 커서 뺀다
 _ENDINGS = ("다", "를", "을", "는", "한", "할", "된", "될", "하는", "하고", "하여", "에서", "으로", "의")
+_LABEL = re.compile(r"^[가-힣A-Za-z ]{1,12}?\s*[:：]\s*(.*)$")
 _ACCESSOR = re.compile(r"^(get|set|is|has)[A-Z_]")
 
 
@@ -133,8 +134,9 @@ def load_fnd(out):
                                          "is_ctor, is_static, annotations, is_abstract from methods").fetchall()}
     F["calls"] = con.execute("select unit_key, line, kind, method, recv_type, recv_origin, target_unit from calls "
                              "order by unit_key, seq").fetchall()
-    F["vlinks"] = con.execute("select distinct unit_key, xml_path, xml_line, value from value_links "
-                              "where xml_path is not null order by 1, 2, 3, 4").fetchall()
+    F["vlinks"] = con.execute("select distinct unit_key, xml_path, coalesce(xml_line, 0), value, coalesce(tag, ''), "
+                              "coalesce(attr, '') from value_links where xml_path is not null "
+                              "order by 1, 2, 3, 4, 5, 6").fetchall()
     F["cxlinks"] = con.execute("select distinct type_fqn, xml_path from class_xml_links order by 1, 2").fetchall()
     F["xml_nodes"] = con.execute("select path, line, tag, attr, value from xml_nodes order by path, line").fetchall()
     con.close()
@@ -143,9 +145,10 @@ def load_fnd(out):
 
 # ---------------------------------------------------------------- SQL
 def _xml_sql(root, xml_paths, log):
-    """XML 안의 SQL. 반환 [(path, line, owner, text, has_children)]."""
+    """XML 안의 SQL. 반환 ([(path, line, owner, text, has_children, attr_values, xpath)], {path: 요소 목록})."""
     from lxml import etree
     out = []
+    nodes = {}
     for rel in xml_paths:
         p = os.path.join(root, rel)
         try:
@@ -168,6 +171,8 @@ def _xml_sql(root, xml_paths, log):
         if r is None:
             continue
         skip = set()
+        tree = r.getroottree()
+        found_here = []
         for el in r.iter():
             if not isinstance(el.tag, str):
                 continue
@@ -183,8 +188,52 @@ def _xml_sql(root, xml_paths, log):
             tag = el.tag.split("}", 1)[-1]
             attrs = " ".join('%s="%s"' % (k.split("}", 1)[-1], v) for k, v in sorted(el.attrib.items()))
             kids = any(isinstance(c.tag, str) for c in el)
-            out.append((rel, el.sourceline or 0, ("<%s %s>" % (tag, attrs)).replace(" >", ">"), full.strip(), kids,
-                        {v for v in el.attrib.values()}))
+            found_here.append((rel, el.sourceline or 0, ("<%s %s>" % (tag, attrs)).replace(" >", ">"), full.strip(),
+                               kids, {v for v in el.attrib.values()}, _xpath(tree, el)))
+        if found_here:
+            out += found_here
+            # 이 파일의 요소 위치(값 연결이 SQL 요소 밖의 이웃 요소를 가리킬 때 쓰려고)
+            els = []
+            for el in r.iter():
+                if isinstance(el.tag, str):
+                    els.append((el.sourceline or 0, _xpath(tree, el), el.tag.split("}", 1)[-1],
+                                frozenset(k.split("}", 1)[-1] for k in el.attrib)))
+            nodes[rel] = els
+    return out, nodes
+
+
+def _xpath(tree, el):
+    return tuple(tree.getpath(el).split("/")[1:])
+
+
+def _common(a, b):
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def _scope_hits(sqls_in_file, els, xl, tag, attr):
+    """값 연결이 SQL 요소 밖(이웃 요소)을 가리킬 때: 그 요소와 가장 가까운(공통 조상이 가장 깊은) SQL.
+    그 범위 안에 같은 종류 요소가 하나뿐일 때만(여러 개면 열·항목 정의 같은 것이라 이름표로 보지 않는다)."""
+    at = [e for e in els if e[0] == xl and e[2] == tag and (attr == "#text" or attr in e[3])]
+    if not at:
+        return []
+    sql_paths = [s["xpath"] for s in sqls_in_file]
+    out = []
+    for e in at:
+        if any(e[1][:len(p)] == p for p in sql_paths):
+            continue  # SQL 요소 안쪽은 앞 단계에서 다룬다
+        depth = {id(s): _common(e[1], s["xpath"]) for s in sqls_in_file}
+        best = max(depth.values())
+        hits = [s for s in sqls_in_file if depth[id(s)] == best]
+        scope = e[1][:best]
+        same = [x for x in els if x[1][:best] == scope and x[2] == tag and (attr == "#text" or attr in x[3])
+                and not any(x[1][:len(p)] == p for p in sql_paths)]
+        if len(same) == 1:
+            out += hits
     return out
 
 
@@ -201,6 +250,9 @@ def _korean(comment):
         s = line.strip().lstrip("*").strip()
         if not s or s.startswith("@"):
             continue
+        lab = _LABEL.match(s)
+        if lab:  # '항목명 : 값' 꼴이면 앞의 항목명이 아니라 값을 쓴다. 값에 한글이 없으면 이 줄은 건너뛴다
+            s = lab.group(1)
         m = _HANGUL.search(s)
         if m:
             return m.group(0).strip()[:30]
@@ -234,32 +286,37 @@ def infer_terms(id_phrase, acfg):
                         out.add(x)
         return out
 
+    # 근거는 '서로 다른 주석 구절' 수로 센다. 한 주석을 여러 식별자가 함께 쓰면(묶음 주석·'업무명' 같은 머리말)
+    # 근거 1개로 본다. 그래야 그 식별자들의 모든 조각이 같은 낱말로 잘못 붙지 않는다.
     by_tok = defaultdict(list)
     toks_of = {}
     glob = Counter()
-    N = 0
+    seen_ph = set()
     for ident, ph in sorted(id_phrase.items()):
         toks = sorted(set(split_ident(ident)))
         toks_of[ident] = toks
         phc = re.sub(r"\s+", " ", ph).strip()
-        glob.update(subs(phc))
-        N += 1
+        if phc not in seen_ph:
+            seen_ph.add(phc)
+            glob.update(subs(phc))
         for t in toks:
             by_tok[t].append((ident, phc))
+    N = len(seen_ph)
     best = {}
     for t, lst in sorted(by_tok.items()):
-        n = len(lst)
+        phs = sorted({ph for _, ph in lst})
+        n = len(phs)
         if n < acfg["term_min_support"]:
             continue
         cnt = Counter()
-        for _, ph in lst:
+        for ph in phs:
             cnt.update(subs(ph))
         ok = [(s, c) for s, c in cnt.items() if c >= acfg["term_min_support"] and c / n >= acfg["term_min_share"]
               and (c / n) / (glob[s] / N) >= acfg["term_min_lift"]]
         if not ok:
             continue
         s, top = sorted(ok, key=lambda x: (-len(x[0]), -x[1], x[0]))[0]
-        best[t] = (s, top, n, [i for i, ph in lst if s in ph][:3])
+        best[t] = (s, top, n, [i for i, ph in lst if s in ph][:3], len(lst))
     # 늘 같이 나오는 다른 조각의 낱말이 들어 있으면 떼어낸다(custNo만 있을 때 cust→고객번호 방지)
     co = defaultdict(Counter)
     for ident, toks in toks_of.items():
@@ -268,13 +325,13 @@ def infer_terms(id_phrase, acfg):
                 if a != b:
                     co[a][b] += 1
     out = {}
-    for t, (s, top, n, ex) in best.items():
+    for t, (s, top, n, ex, nid) in best.items():
         for o, c in co[t].most_common():
-            if o in best and c / n >= 0.5 and best[o][0] != s and best[o][0] in s and len(best[o][0]) < len(s):
+            if o in best and c / nid >= 0.5 and best[o][0] != s and best[o][0] in s and len(best[o][0]) < len(s):
                 rest = s.replace(best[o][0], "", 1)
                 if rest:
                     s = rest
-        out[t] = (s, top, n, ex)
+        out[t] = (s, top, n, ex, nid)
     return out
 
 
@@ -350,12 +407,24 @@ def run(out, cfg, quiet=False):
                 owner = uk or trng.find(rel, line)
                 sqls.append({"src": "JAVA", "path": rel, "line": line, "unit": uk, "owner": owner, "text": s,
                              "parse": p, "dyn": sqlx.dynamic_marks(s, java_concat=var), "units": set(), "how": []})
-    xs = _xml_sql(root, F["xml"], log)
-    for rel, line, owner, text, kids, avals in xs:
+    xs, xnodes = _xml_sql(root, F["xml"], log)
+    for rel, line, owner, text, kids, avals, xp in xs:
         p = sqlx.parse(text)
         sqls.append({"src": "XML", "path": rel, "line": line, "unit": None, "owner": owner, "text": text,
                      "parse": p, "dyn": sqlx.dynamic_marks(text, xml_children=kids), "units": set(), "how": [],
-                     "avals": avals})
+                     "avals": avals, "xpath": xp})
+    # 테이블 이름: 앞에 붙은 소유자(스키마) 이름을 떼고 합쳐 센다. 적힌 그대로의 이름은 따로 남긴다.
+    written = defaultdict(set)
+    for s in sqls:
+        if not s["parse"]:
+            continue
+        tl = []
+        for t, op in s["parse"]["tables"]:
+            b = t.rsplit(".", 1)[-1] if acfg["table_strip_schema"] else t
+            written[b].add(t)
+            if (b, op) not in tl:
+                tl.append((b, op))
+        s["parse"]["tables"] = tl
     # 순번·ID
     cnt = Counter()
     for s in sqls:
@@ -397,16 +466,27 @@ def run(out, cfg, quiet=False):
     for s in sqls:
         if s["src"] == "XML":
             by_xml[s["path"]].append(s)
-    for uk, xp, xl, val in F["vlinks"]:
+    val_files = defaultdict(set)  # (값, 태그, 속성) → 그 값이 가리키는 XML 파일들
+    for uk, xp, xl, val, tg, at in F["vlinks"]:
+        val_files[(val, tg, at)].add(xp)
+    for uk, xp, xl, val, tg, at in F["vlinks"]:
         hits = xml_at.get((xp, xl), ())
+        how = "값 연결"
         if not hits:
             # 파일 단위로 이어진 값: 그 파일 안 SQL 요소의 속성값과 같거나, 값이 '.속성값'으로 끝나면
             hits = [s for s in by_xml.get(xp, ()) if val in s["avals"]
                     or any(a and val.endswith("." + a) for a in s["avals"])]
+        if not hits and xp in by_xml and len(val_files[(val, tg, at)]) == 1:
+            # 값이 SQL 요소 밖의 이웃 요소(예: <이름표>값</이름표><sql>…)를 가리키고, 그 값이 한 파일에만 있을 때
+            if xl:
+                hits = _scope_hits(by_xml[xp], xnodes.get(xp, ()), xl, tg, at)
+            elif len(by_xml[xp]) == 1:
+                hits = by_xml[xp]  # 파일 단위 연결이고 그 파일에 SQL이 하나뿐
+            how = "값 연결(이웃 요소)"
         for s in hits:
             if uk not in s["units"]:
                 s["units"].add(uk)
-                s["how"].append("값 연결")
+                s["how"].append(how)
     #  (4) XML SQL ← 클래스와 이어진 XML 파일 안에서 속성값 = 메서드 이름
     meth_by_type = defaultdict(list)
     for uk, m in methods.items():
@@ -464,7 +544,7 @@ def run(out, cfg, quiet=False):
         x = tu[t]
         T["asset_table_usage"].append((t, len(x["C"]), len(x["R"]), len(x["U"]), len(x["D"]), len(x["st"]),
                                        len(x["units"]), len(x["entries"]), len(x["areas"]),
-                                       ", ".join(sorted(x["areas"]))[:500]))
+                                       ", ".join(sorted(x["areas"]))[:500], ", ".join(sorted(written.get(t, ())))[:500]))
     vc = defaultdict(lambda: [set(), set()])
     for s in sqls:
         for n, fam in s["vendor"]:
@@ -713,8 +793,8 @@ def run(out, cfg, quiet=False):
                                        ", ".join(sorted(kinds[ident])), sample.get(ident)))
     terms = infer_terms(id_phrase, acfg)
     for t in sorted(terms):
-        s, top, n, ex = terms[t]
-        T["asset_terms"].append((t, s, top, n, round(top / n, 4), ", ".join(ex)))
+        s, top, n, ex, nid = terms[t]
+        T["asset_terms"].append((t, s, top, nid, round(top / n, 4), ", ".join(ex)))
     log("  외부 연동 %d곳, 주석 짝 식별자 %d, 추정 낱말 %d" % (len(T["asset_external"]), len(T["asset_id_comments"]),
                                                   len(T["asset_terms"])))
 
@@ -799,6 +879,6 @@ def write_report(adir, T, M):
     L += _md([r for r in T["asset_external"] if r[1] != "자바 표준 API"], ["분류", "어디서", "값", "파일", "줄", "메서드",
                                                                      "클래스"])
     L.append("\n## 6. 추정 낱말(약어 사전 초안)\n")
-    L += _md(sorted(T["asset_terms"], key=lambda r: (-r[2], r[0])), ["조각", "한글", "근거 수", "식별자 수", "비율", "예"], 50)
+    L += _md(sorted(T["asset_terms"], key=lambda r: (-r[2], r[0])), ["조각", "한글", "근거 주석 수", "식별자 수", "비율", "예"], 50)
     with open(os.path.join(adir, "report.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(L) + "\n")

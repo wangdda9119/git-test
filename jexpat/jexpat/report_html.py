@@ -711,11 +711,11 @@ ast(){const v=[h('h1',{cls:'s4'},h('span',{cls:'stt s4'},'추가 분석'),'SQL·
  // 1. 테이블
  const T=D.as_tables||[];const CR=D.as_crud||[];const SQ=D.as_sql||[];
  const openTable=r=>{const es=CR.filter(c=>c.table_name===r.table_name);const ss=SQ.filter(q=>(' '+(q.tables||'')+' ').includes(':'+r.table_name+' '));
-  openDrawer(r.table_name,'테이블',h('div',null,h('p',{cls:'say'},'생성 '+r.c+' · 읽기 '+r.r+' · 수정 '+r.u+' · 삭제 '+r.d+' (SQL 문장 수). 이 테이블을 쓰는 메서드 '+fmt(r.units)+'개, 진입점 '+fmt(r.entries)+'개.'),
+  openDrawer(r.table_name,'테이블',h('div',null,h('p',{cls:'say'},'생성 '+r.c+' · 읽기 '+r.r+' · 수정 '+r.u+' · 삭제 '+r.d+' (SQL 문장 수). 이 테이블을 쓰는 메서드 '+fmt(r.units)+'개, 진입점 '+fmt(r.entries)+'개.'),r.written_as&&r.written_as!==r.table_name?h('p',{cls:'small muted'},'소스에 적힌 이름: '+r.written_as+' (앞의 소유자 이름을 떼고 한 테이블로 셈)'):null,
    h('h3',null,'이 테이블에 닿는 진입점'),table([{k:'entry_unit',t:'진입점',mono:1,w:1},{k:'area',t:'업무영역'},{k:'ops',t:'동작',f:x=>h('span',{cls:'ops'},x.ops)}],es,{limit:30}),
    h('h3',null,'이 테이블을 쓰는 SQL'),sqlTable(ss,10)))};
  v.push(card('1. 테이블별 생성·읽기·수정·삭제(CRUD)'+sh(T.length,K.as_tables),use('테이블을 바꾸면 영향받는 진입점·메서드 범위. 여러 업무영역이 쓰는 테이블은 전환 순서를 정할 때 함께 봐야 합니다.'),
-  h('p',{cls:'small muted',style:'margin-top:-4px'},'SQL은 XML 글과 자바 문자열에서 찾았습니다(태그 이름은 보지 않음). 메서드와는 기본 단계의 값 연결, 메서드 안 위치, 상수 이름, 클래스와 이어진 XML 안 이름으로 이었습니다. 이어진 SQL '+fmt(K.as_sql_linked)+' / '+fmt(K.as_sql)+'개.'),
+  h('p',{cls:'small muted',style:'margin-top:-4px'},'SQL은 XML 글과 자바 문자열에서 찾았습니다(태그 이름은 보지 않음). 메서드와는 기본 단계의 값 연결, 메서드 안 위치, 상수 이름, 클래스와 이어진 XML 안 이름, SQL 바로 옆 요소의 이름표로 이었습니다. 테이블 이름 앞의 소유자 이름(SCH.)은 떼고 셉니다. 이어진 SQL '+fmt(K.as_sql_linked)+' / '+fmt(K.as_sql)+'개.'),
   table([{k:'table_name',t:'테이블',mono:1},{k:'statements',t:'SQL 수',num:1},{k:'c',t:'생성',num:1},{k:'r',t:'읽기',num:1},{k:'u',t:'수정',num:1},{k:'d',t:'삭제',num:1},{k:'units',t:'메서드',num:1},{k:'entries',t:'진입점',num:1},{k:'areas',t:'업무영역',num:1},{k:'area_list',t:'영역 목록',w:1,f:r=>{const a=String(r.area_list||'').split(', ').filter(Boolean);return a.slice(0,6).join(', ')+(a.length>6?' 외 '+(a.length-6)+'개':'')}}],T,{sort:'statements',limit:50,onRow:openTable})));
  // 2. SQL
  v.push(card('2. SQL 문장: DB 전용 문법·동적 SQL',use('DB를 바꾸면 고쳐야 할 SQL(DB 전용 문법), 전환 때 손으로 봐야 할 SQL(문자열 치환 ${}·코드에서 이어 붙인 SQL).'),
