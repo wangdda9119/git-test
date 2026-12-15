@@ -18,7 +18,8 @@ MAX_TEMPLATE = 6000    # 패턴 틀 글자 수 상한
 _TIME = re.compile(r"\d(?:\.\d+)?\s?s\b|/s\b|\d초")  # 처리 시간이 든 측정값
 
 DBS = (("fnd", "fnd.duckdb"), ("sp", os.path.join("pattern", "pattern.duckdb")),
-       ("bp", os.path.join("behavior", "behavior.duckdb")), ("lp", os.path.join("link", "link.duckdb")))
+       ("bp", os.path.join("behavior", "behavior.duckdb")), ("lp", os.path.join("link", "link.duckdb")),
+       ("ast", os.path.join("asset", "asset.duckdb")))
 
 
 def _open(out):
@@ -95,7 +96,7 @@ def collect(out):
         if "area_groups" in have["fnd"]:
             D["areas"] = [_clean_row(r) for r in _rows(con, "fnd", "area_groups", order="ORDER BY types DESC")]
     for st, db, mt, ri in (("1단계", "sp", "sp_metrics", "sp_run_info"), ("2단계", "bp", "bp_metrics", "bp_run_info"),
-                           ("3단계", "lp", "lp_metrics", "lp_run_info")):
+                           ("3단계", "lp", "lp_metrics", "lp_run_info"), ("추가", "ast", "asset_metrics", "asset_run_info")):
         if db in have and mt in have[db]:
             for r in _rows(con, db, mt):
                 D["metrics"].append(dict(stage=st, **r))
@@ -106,6 +107,8 @@ def collect(out):
         _bp(con, have, D)
     if "lp" in have:
         _lp(con, have, D)
+    if "ast" in have:
+        _as(con, have, D)
     _units(con, have, D)
     D["metrics"] = [_clean_row(r) for r in D["metrics"]]
     con.close()
@@ -188,6 +191,64 @@ def _lp(con, have, D):
         D["kpi"]["lp_items"] = con.execute("SELECT count(*) FROM lp.lp_items").fetchone()[0]
     if "lp_link_contexts" in t:
         D["lp_contexts"] = [_clean_row(r) for r in _rows(con, "lp", "lp_link_contexts", order="ORDER BY sites DESC")]
+
+
+def _as(con, have, D):
+    """추가 분석 표. 큰 표는 상한(MAX_ROWS)까지만 넣고 개수는 kpi에 적는다."""
+    t = have["ast"]
+    k = D["kpi"]
+
+    def put(name, tb, order, cols=None, limit=MAX_ROWS):
+        if tb not in t:
+            return
+        D[name] = [_clean_row(r) for r in _rows(con, "ast", tb, cols, order=order, limit=limit)]
+        k[name] = con.execute("SELECT count(*) FROM ast.%s" % tb).fetchone()[0]
+
+    put("as_tables", "asset_table_usage", "ORDER BY statements DESC, table_name")
+    put("as_crud", "asset_crud", "ORDER BY table_name, entry_unit", limit=20000)
+    for r in D.get("as_crud", []):
+        r["entry_unit"] = _short_unit(r["entry_unit"])
+    put("as_vendor", "asset_vendor", "ORDER BY statements DESC, feature")
+    put("as_sql", "asset_sql", "ORDER BY (dynamic <> '') DESC, (vendor <> '') DESC, sql_id",
+        ["sql_id", "src_kind", "path", "line", "unit_key", "owner", "kind", "tables", "dynamic", "vendor", "linked_by",
+         "text"])
+    for r in D.get("as_sql", []):
+        r["unit_key"] = _short_unit(r.get("unit_key"))
+        r["text"] = (r.get("text") or "")[:1200]
+    if "asset_sql" in t:
+        k["as_sql_xml"] = con.execute("SELECT count(*) FROM ast.asset_sql WHERE src_kind='XML'").fetchone()[0]
+        k["as_sql_linked"] = con.execute("SELECT count(*) FROM ast.asset_sql WHERE linked_by <> ''").fetchone()[0]
+        k["as_sql_dyn"] = con.execute("SELECT count(*) FROM ast.asset_sql WHERE dynamic LIKE '%치환%'").fetchone()[0]
+        k["as_sql_vendor"] = con.execute("SELECT count(*) FROM ast.asset_sql WHERE vendor <> ''").fetchone()[0]
+    put("as_libuse", "lib_usage", "ORDER BY files DESC, package")
+    put("as_jars", "lib_jars", "ORDER BY path")
+    put("as_declared", "lib_declared", "ORDER BY path, group_id, artifact_id")
+    put("as_cc", "asset_complexity", "ORDER BY cyclomatic DESC, unit_key")
+    for r in D.get("as_cc", []):
+        r["unit_key"] = _short_unit(r["unit_key"])
+    if "asset_complexity" in t:
+        k["as_cc_grade"] = dict(con.execute("SELECT grade, count(*) FROM ast.asset_complexity GROUP BY 1").fetchall())
+        k["as_cc_hi_out"] = con.execute("SELECT count(*) FROM ast.asset_complexity WHERE grade='상' AND NOT in_pattern"
+                                        ).fetchone()[0]
+    put("as_unreached", "asset_unreached", "ORDER BY type_fqn, unit_key")
+    for r in D.get("as_unreached", []):
+        r["unit_key"] = _short_unit(r["unit_key"])
+    if "asset_unreached" in t:
+        k["as_unreached_cls"] = con.execute("SELECT count(DISTINCT type_fqn) FROM ast.asset_unreached WHERE whole_class"
+                                            ).fetchone()[0]
+        D["as_unreached_by_cls"] = [list(r) for r in con.execute(
+            "SELECT type_fqn, count(*), bool_or(whole_class) FROM ast.asset_unreached GROUP BY 1 "
+            "ORDER BY 2 DESC, 1 LIMIT %d" % MAX_ROWS).fetchall()]
+    put("as_ext", "asset_external", "ORDER BY category, path, line")
+    for r in D.get("as_ext", []):
+        r["unit_key"] = _short_unit(r.get("unit_key"))
+    if "asset_external" in t:
+        D["as_ext_cat"] = [list(r) for r in con.execute(
+            "SELECT category, how = '자바 표준 API', count(*) FROM ast.asset_external GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2"
+        ).fetchall()]
+    put("as_ext_owners", "asset_external_owners", "ORDER BY callers DESC, type_fqn")
+    put("as_terms", "asset_terms", "ORDER BY support DESC, token")
+    put("as_ids", "asset_id_comments", "ORDER BY uses DESC, identifier")
 
 
 def _units(con, have, D):
@@ -355,10 +416,14 @@ details{margin:8px 0}details summary{cursor:pointer;color:var(--acc);font-size:1
 .empty{padding:24px;text-align:center;color:var(--mut)}
 a{color:var(--acc)}
 /* 단계 색: 1 청록, 2 주황, 3 남색 */
-:root{--s1:#0f766e;--s2:#c2410c;--s3:#4338ca;--add:#15803d;--addb:#dcfce7;--del:#b91c1c;--delb:#fee2e2}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--s1:#2dd4bf;--s2:#fb923c;--s3:#a5b4fc;--add:#4ade80;--addb:#14532d55;--del:#f87171;--delb:#7f1d1d55}}
-:root[data-theme=dark]{--s1:#2dd4bf;--s2:#fb923c;--s3:#a5b4fc;--add:#4ade80;--addb:#14532d55;--del:#f87171;--delb:#7f1d1d55}
-.s1{--sc:var(--s1)}.s2{--sc:var(--s2)}.s3{--sc:var(--s3)}
+:root{--s4:#0369a1;--s1:#0f766e;--s2:#c2410c;--s3:#4338ca;--add:#15803d;--addb:#dcfce7;--del:#b91c1c;--delb:#fee2e2}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--s4:#7dd3fc;--s1:#2dd4bf;--s2:#fb923c;--s3:#a5b4fc;--add:#4ade80;--addb:#14532d55;--del:#f87171;--delb:#7f1d1d55}}
+:root[data-theme=dark]{--s4:#7dd3fc;--s1:#2dd4bf;--s2:#fb923c;--s3:#a5b4fc;--add:#4ade80;--addb:#14532d55;--del:#f87171;--delb:#7f1d1d55}
+.s1{--sc:var(--s1)}.s2{--sc:var(--s2)}.s3{--sc:var(--s3)}.s4{--sc:var(--s4)}
+.use{font-size:13px;margin:-4px 0 10px;line-height:1.6}.use b{color:var(--sc,var(--acc))}
+.ops{font-family:ui-monospace,Consolas,monospace;letter-spacing:2px;font-weight:700}
+.gr-상{color:var(--del);font-weight:700}.gr-중{color:var(--warn);font-weight:600}
+pre.sql{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:6px 0}
 .stt{display:inline-block;font-size:11.5px;font-weight:600;color:#fff;background:var(--sc);border-radius:6px;padding:2px 8px;white-space:nowrap}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 16px}
 .tile{border:1px solid var(--line);border-top:4px solid var(--sc);border-radius:10px;padding:10px 12px}
@@ -469,6 +534,8 @@ function table(cols,rows,opt={}){
  box.setFilter=v=>{q=v;if(inp)inp.value=v;draw()};draw();return box}
 
 // ---------- 공통 조각 ----------
+function sqlTable(list,lim){return table([{k:'kind',t:'종류'},{k:'tables',t:'테이블',mono:1,w:1},{k:'dynamic',t:'동적',w:1},{k:'vendor',t:'DB 전용 문법',w:1},{k:'unit_key',t:'메서드',mono:1,w:1,f:r=>r.unit_key||h('span',{cls:'dim'},r.linked_by?'(이어짐)':'-')},{k:'path',t:'위치',mono:1,w:1,f:r=>r.path+':'+r.line}],list,{limit:lim||30,
+ text:r=>[r.tables,r.path,r.unit_key,r.owner,r.text].join(' '),onRow:r=>openDrawer(r.kind+' · '+(r.src_kind==='XML'?'XML':'자바'),r.path+':'+r.line,h('div',null,h('div',{cls:'kv'},h('div',null,'테이블'),h('div',{cls:'mono'},r.tables||'-'),h('div',null,'동적'),h('div',null,r.dynamic||'-'),h('div',null,'DB 전용 문법'),h('div',null,r.vendor||'-'),h('div',null,'어디에'),h('div',{cls:'mono'},r.owner||'-'),h('div',null,'이은 방법'),h('div',null,r.linked_by||'이어지지 않음')),h('pre',{cls:'sql'},String(r.text||'').replace(/\u2063V\u2063/g,'«변수»'))))})}
 const card=(title,...kids)=>h('section',{cls:'card'},title?h('h2',null,title):'',...kids);
 function how(title,items){return h('div',{cls:'how'},h('b',null,title),h('ul',null,items.map(t=>h('li',null,t))))}
 const mbar=(n,tot)=>h('span',{cls:'mb'},h('i',{style:'width:'+(tot?100*n/tot:0)+'%'}));
@@ -572,6 +639,10 @@ home(){const v=[h('h1',null,'처음 보는 분께'),h('p',{cls:'lead'},'소스 �
   stg('2단계 · 하는 일(호출 순서)이 같은 메서드',K.bp_patterns,'개 행위 묶음','부르는 메서드의 순서가 같으면 묶습니다. 코드 모양이 달라도 묶이고, 같아도 갈릴 수 있습니다.','1단계 묶음을 나눌지·합칠지 판단','bp',has('bp')),
   stg('3단계 · 진입점에서 XML까지 연결이 같은 거래',K.lp_patterns,'개 연계 묶음','진입 메서드가 부르는 클래스·XML을 따라가 연결 모양이 같으면 묶습니다.','함께 옮겨야 할 범위, 여러 곳이 같이 쓰는 곳 확인','lp',has('lp')));
  v.push(st);
+ if(has('ast'))v.push(h('div',{cls:'stg s4',style:'margin:-6px 0 16px'},h('div',{cls:'q'},'추가 분석 · SQL·라이브러리·복잡도·안 쓰는 코드·외부 연동·약어'),
+  h('div',{cls:'d'},'SQL ',h('b',null,fmt(K.as_sql)),'개 · 테이블 ',h('b',null,fmt(K.as_tables)),'개 · 외부 패키지 ',h('b',null,fmt(K.as_libuse)),'개 · 닿지 않는 메서드 후보 ',h('b',null,fmt(K.as_unreached)),'개 · 외부 연동 ',h('b',null,fmt(K.as_ext)),'곳'),
+  h('div',{cls:'d'},h('b',null,'쓰임 '),'테이블 영향 범위, DB 바꿀 때 고칠 SQL, 라이브러리 교체 범위, 어려운 메서드, 전환 제외 후보, 외부 연결 목록, 용어 사전 초안'),
+  h('button',{cls:'go',on:{click:()=>go('ast')}},'보러 가기')));
  if(n){const both=U.filter(u=>u.sp&&u.bp).length,spo=U.filter(u=>u.sp&&!u.bp).length,bpo=U.filter(u=>!u.sp&&u.bp).length,none=n-both-spo-bpo;
   const seg=[['1·2단계 모두 묶임',both,'var(--acc)'],['1단계에서만',spo,'color-mix(in srgb,var(--acc) 50%,transparent)'],['2단계에서만',bpo,'var(--warn)'],['어디에도 안 묶임',none,'var(--line)']];
   v.push(card('메서드 '+fmt(n)+'개 중 얼마나 묶였나',h('p',{cls:'say'},'1단계나 2단계 묶음에 든 메서드는 ',h('b',null,fmt(both+spo+bpo)+'개 ('+pct(both+spo+bpo,n)+')'),'입니다. 2단계에서만 묶인 ',h('b',null,fmt(bpo)+'개'),'는 코드 모양은 달라도 하는 일이 같은 메서드입니다.'),
@@ -591,8 +662,8 @@ home(){const v=[h('h1',null,'처음 보는 분께'),h('p',{cls:'lead'},'소스 �
  const M=D.metrics||[];const m=D.meta||{};
  v.push(card('측정값·실행 정보',h('details',null,h('summary',null,'측정값 전체 보기 ('+M.length+'개)'),
    table([{k:'stage',t:'단계'},{k:'id',t:'ID',mono:1},{k:'name',t:'항목',w:1},{k:'value',t:'값',w:1},{k:'target',t:'기준'},{k:'verdict',t:'판정',f:r=>h('span',{cls:'badge b-'+r.verdict},r.verdict)}],M,{limit:100})),
-  h('div',{cls:'kv'},...[['분석 대상',m.root],['보고서 도구',D.tool],['단계별 버전',[['기본',m.fnd_version],['1',m.sp_version],['2',m.bp_version],['3',m.lp_version]].filter(x=>x[1]).map(x=>x[0]+' '+x[1]).join(' · ')]].filter(x=>x[1]).flatMap(([k,x])=>[h('div',null,k),h('div',{cls:'mono'},x)])),
-  h('p',{cls:'small muted'},'원본 표: ',h('a',{href:'report.md'},'report.md'),' · ',h('a',{href:'pattern/report.md'},'pattern/report.md'),' · ',h('a',{href:'behavior/report.md'},'behavior/report.md'),' · ',h('a',{href:'link/report.md'},'link/report.md'),' · 각 폴더 csv/')));
+  h('div',{cls:'kv'},...[['분석 대상',m.root],['보고서 도구',D.tool],['단계별 버전',[['기본',m.fnd_version],['1',m.sp_version],['2',m.bp_version],['3',m.lp_version],['추가',m.ast_version]].filter(x=>x[1]).map(x=>x[0]+' '+x[1]).join(' · ')]].filter(x=>x[1]).flatMap(([k,x])=>[h('div',null,k),h('div',{cls:'mono'},x)])),
+  h('p',{cls:'small muted'},'원본 표: ',h('a',{href:'report.md'},'report.md'),' · ',h('a',{href:'pattern/report.md'},'pattern/report.md'),' · ',h('a',{href:'behavior/report.md'},'behavior/report.md'),' · ',h('a',{href:'link/report.md'},'link/report.md'),' · ',h('a',{href:'asset/report.md'},'asset/report.md'),' · 각 폴더 csv/')));
  return v},
 
 sp(){const v=[h('h1',{cls:'s1'},stTag(1),'코드 모양이 같은 메서드'),
@@ -632,6 +703,57 @@ lp(){const v=[h('h1',{cls:'s3'},stTag(3),'진입점에서 XML까지 연결이 �
   table([{k:'item',t:'항목',mono:1},{k:'chains',t:'진입점',num:1},{k:'areas',t:'업무영역',num:1}],D.lp_items,{sort:'chains',limit:30})));
  return v},
 
+ast(){const v=[h('h1',{cls:'s4'},h('span',{cls:'stt s4'},'추가 분석'),'SQL·라이브러리·복잡도·안 쓰는 코드·외부 연동·약어'),
+  how('읽는 법',['소스를 다시 읽어 1·2·3단계와 다른 정보를 뽑았습니다. 모두 기계 규칙이고, "후보"·"추정"은 사람이 확인해야 합니다.','각 칸 위 "쓰임"은 소스 전환 때 어디에 쓰는지입니다. 줄을 누르면 자세히 열리는 표도 있습니다.','상한을 넘는 긴 표는 앞부분만 넣었습니다. 전체는 asset/csv/ 에 있습니다.'])];
+ const g=K.as_cc_grade||{};const sh=(n,tot)=>tot>(n||0)?' (표에는 앞 '+fmt(n)+'개)':'';
+ v.push(h('div',{cls:'tiles'},[['SQL 문장',K.as_sql,'개'],['테이블',K.as_tables,'개'],['외부 패키지',K.as_libuse,'개'],['복잡도 상',g['상']||0,'개'],['닿지 않는 메서드 후보',K.as_unreached,'개'],['외부 연동',K.as_ext,'곳'],['추정 낱말',K.as_terms,'개']].map(([l,x,u])=>h('div',{cls:'tile s4'},h('div',{cls:'tl'},'추가 분석'),h('div',{cls:'tv'},fmt(x||0),h('small',null,u)),h('div',{cls:'tl2'},l)))));
+ const use=t=>h('p',{cls:'use s4'},h('b',null,'쓰임 '),t);
+ // 1. 테이블
+ const T=D.as_tables||[];const CR=D.as_crud||[];const SQ=D.as_sql||[];
+ const openTable=r=>{const es=CR.filter(c=>c.table_name===r.table_name);const ss=SQ.filter(q=>(' '+(q.tables||'')+' ').includes(':'+r.table_name+' '));
+  openDrawer(r.table_name,'테이블',h('div',null,h('p',{cls:'say'},'생성 '+r.c+' · 읽기 '+r.r+' · 수정 '+r.u+' · 삭제 '+r.d+' (SQL 문장 수). 이 테이블을 쓰는 메서드 '+fmt(r.units)+'개, 진입점 '+fmt(r.entries)+'개.'),
+   h('h3',null,'이 테이블에 닿는 진입점'),table([{k:'entry_unit',t:'진입점',mono:1,w:1},{k:'area',t:'업무영역'},{k:'ops',t:'동작',f:x=>h('span',{cls:'ops'},x.ops)}],es,{limit:30}),
+   h('h3',null,'이 테이블을 쓰는 SQL'),sqlTable(ss,10)))};
+ v.push(card('1. 테이블별 생성·읽기·수정·삭제(CRUD)'+sh(T.length,K.as_tables),use('테이블을 바꾸면 영향받는 진입점·메서드 범위. 여러 업무영역이 쓰는 테이블은 전환 순서를 정할 때 함께 봐야 합니다.'),
+  h('p',{cls:'small muted',style:'margin-top:-4px'},'SQL은 XML 글과 자바 문자열에서 찾았습니다(태그 이름은 보지 않음). 메서드와는 기본 단계의 값 연결, 메서드 안 위치, 상수 이름, 클래스와 이어진 XML 안 이름으로 이었습니다. 이어진 SQL '+fmt(K.as_sql_linked)+' / '+fmt(K.as_sql)+'개.'),
+  table([{k:'table_name',t:'테이블',mono:1},{k:'statements',t:'SQL 수',num:1},{k:'c',t:'생성',num:1},{k:'r',t:'읽기',num:1},{k:'u',t:'수정',num:1},{k:'d',t:'삭제',num:1},{k:'units',t:'메서드',num:1},{k:'entries',t:'진입점',num:1},{k:'areas',t:'업무영역',num:1},{k:'area_list',t:'영역 목록',w:1,f:r=>{const a=String(r.area_list||'').split(', ').filter(Boolean);return a.slice(0,6).join(', ')+(a.length>6?' 외 '+(a.length-6)+'개':'')}}],T,{sort:'statements',limit:50,onRow:openTable})));
+ // 2. SQL
+ v.push(card('2. SQL 문장: DB 전용 문법·동적 SQL',use('DB를 바꾸면 고쳐야 할 SQL(DB 전용 문법), 전환 때 손으로 봐야 할 SQL(문자열 치환 ${}·코드에서 이어 붙인 SQL).'),
+  h('p',{cls:'say'},'DB 전용 문법이 든 SQL ',h('b',null,fmt(K.as_sql_vendor)),'개 · 문자열 치환(${}) SQL ',h('b',null,fmt(K.as_sql_dyn)),'개'),
+  (D.as_vendor||[]).length?table([{k:'feature',t:'문법'},{k:'family',t:'DB'},{k:'statements',t:'SQL 수',num:1},{k:'units',t:'메서드 수',num:1}],D.as_vendor,{search:false,sort:'statements'}):h('p',{cls:'dim'},'DB 전용 문법 없음'),
+  h('h3',null,'SQL 목록'+sh(SQ.length,K.as_sql)),h('p',{cls:'small muted'},'동적·DB 전용 문법이 든 것부터. 줄을 누르면 SQL 글이 열립니다.'),sqlTable(SQ,30)));
+ // 3. 라이브러리
+ const LU=D.as_libuse||[];
+ v.push(card('3. 라이브러리',use('바꾸거나 없애야 할 라이브러리와 그걸 쓰는 파일 수. "확인 안 됨"은 jar도 빌드 설정도 못 찾은 패키지입니다.'),
+  table([{k:'package',t:'패키지',mono:1,w:1},{k:'matched_by',t:'어디서 확인'},{k:'library',t:'라이브러리',mono:1,w:1},{k:'files',t:'쓰는 파일',num:1},{k:'areas',t:'업무영역',num:1}],LU,{sort:'files',limit:30}),
+  (D.as_jars||[]).length?h('details',null,h('summary',null,'jar 파일 '+fmt(K.as_jars)+'개'),table([{k:'file',t:'jar',mono:1,w:1},{k:'version',t:'버전'},{k:'title',t:'이름',w:1},{k:'classes',t:'클래스',num:1},{k:'files_using',t:'쓰는 파일',num:1}],D.as_jars,{limit:50})):'',
+  (D.as_declared||[]).length?h('details',null,h('summary',null,'빌드 설정 의존성 '+fmt(K.as_declared)+'개'),table([{k:'source',t:'파일 종류'},{k:'group_id',t:'groupId',mono:1},{k:'artifact_id',t:'artifactId',mono:1},{k:'version',t:'버전'},{k:'scope',t:'범위'},{k:'path',t:'위치',mono:1,w:1}],D.as_declared,{limit:50})):''));
+ // 4. 복잡도
+ const CC=D.as_cc||[];
+ v.push(card('4. 복잡도',use('패턴에 안 묶이고 복잡도가 높은 메서드는 규칙 전환이 어렵고 손이 많이 갈 후보입니다.'),
+  h('p',{cls:'say'},'하 ',h('b',null,fmt(g['하']||0)),' · 중 ',h('b',null,fmt(g['중']||0)),' · 상 ',h('b',null,fmt(g['상']||0)),' (순환 복잡도 10 이하 하, 25 이하 중, 넘으면 상). 상 중 패턴에 안 든 메서드 ',h('b',null,fmt(K.as_cc_hi_out)),'개.'),
+  h('p',{cls:'small muted'},'순환 복잡도 = 1 + 갈림길 수(if·반복·catch·case·&&·||·?:). 인지 복잡도는 중첩이 깊을수록 더 무겁게 셉니다.'),
+  table([{k:'unit_key',t:'메서드',mono:1,w:1},{k:'area',t:'업무영역'},{k:'stmts',t:'문장',num:1},{k:'cyclomatic',t:'순환',num:1},{k:'cognitive',t:'인지',num:1},{k:'max_nesting',t:'중첩',num:1},{k:'grade',t:'등급',f:r=>h('span',{cls:'gr-'+r.grade},r.grade)},{k:'in_pattern',t:'패턴 안',f:r=>r.in_pattern?'예':h('b',null,'아니오')}],CC,{sort:'cyclomatic',limit:30})));
+ // 5. 닿지 않는 코드
+ const UR=D.as_unreached||[];
+ v.push(card('5. 진입점에서 닿지 않는 코드(후보)',use('전환 범위에서 뺄지 확인할 후보. 설정 파일·리플렉션으로 부르는 코드는 도구가 못 따라가므로 지우기 전에 반드시 확인해야 합니다.'),
+  h('p',{cls:'say'},'후보 메서드 ',h('b',null,fmt(K.as_unreached)),'개 · 메서드 전체가 닿지 않는 클래스 ',h('b',null,fmt(K.as_unreached_cls)),'개'),
+  h('p',{cls:'small muted'},'시작점: 근거 있는 진입점(XML 등록·애너테이션·재정의·main)과 공용 코드. 여기서 호출을 따라가 한 번도 닿지 않는 업무 메서드를 적었습니다. 단순 get/set은 뺐습니다.'),
+  table([{k:0,t:'클래스',mono:1,w:1},{k:1,t:'후보 메서드',num:1},{k:2,t:'클래스 전체',f:r=>r[2]?h('b',null,'예'):''}],D.as_unreached_by_cls||[],{sort:1,limit:30,text:r=>r[0],
+   onRow:r=>openDrawer(r[0],'닿지 않는 메서드 후보',table([{k:'unit_key',t:'메서드',mono:1,w:1},{k:'stmts',t:'문장',num:1},{k:'reason',t:'이유',w:1}],UR.filter(x=>x.type_fqn===r[0]),{limit:100}))})));
+ // 6. 외부 연동
+ v.push(card('6. 외부 연동 지점',use('전환 뒤에 끊기면 안 되는 외부 연결 목록(통신·파일·DB 직접 연결·외부 프로그램), 코드에 박힌 IP·주소·경로.'),
+  h('div',{cls:'kv'},...(D.as_ext_cat||[]).flatMap(([c,api,n])=>[h('div',null,c),h('div',null,fmt(n)+'곳 ',h('span',{cls:'dim small'},api?'(자바 표준 API 호출)':'(문자열·설정값)'))])),
+  (D.as_ext_owners||[]).length?h('div',null,h('h3',null,'연동을 맡은 클래스'),h('p',{cls:'small muted'},'자바 표준 통신·파일 API를 직접 부르는 클래스와, 그 클래스를 부르는 다른 메서드 수입니다.'),
+   table([{k:'type_fqn',t:'클래스',mono:1,w:1},{k:'categories',t:'분류'},{k:'sites',t:'호출 위치',num:1},{k:'callers',t:'부르는 메서드',num:1}],D.as_ext_owners,{sort:'callers',limit:20})):'',
+  h('h3',null,'전체 위치'+sh((D.as_ext||[]).length,K.as_ext)),table([{k:'category',t:'분류'},{k:'how',t:'어디서',w:1},{k:'detail',t:'값',mono:1,w:1},{k:'path',t:'파일',mono:1,w:1},{k:'line',t:'줄',num:1}],D.as_ext||[],{limit:30})));
+ // 7. 약어 사전
+ v.push(card('7. 약어 사전 초안',use('TO-BE 표준 용어로 바꿀 때 쓸 약어→한글 대응표 초안. 주석이 틀리면 결과도 틀리므로 사람이 확인해야 합니다.'),
+  h('p',{cls:'small muted'},'변수·메서드 이름을 대문자·밑줄로 쪼개고, 선언 옆·윗줄 한글 주석과 짝지은 뒤, 같은 조각이 든 이름들에 되풀이해 나오는 한글을 골랐습니다.'),
+  table([{k:'token',t:'조각',mono:1},{k:'korean',t:'한글(추정)'},{k:'support',t:'근거 수',num:1},{k:'identifiers',t:'조각이 든 이름',num:1},{k:'share',t:'비율',num:1,f:r=>pct(r.share,1)},{k:'examples',t:'예',mono:1,w:1}],D.as_terms||[],{sort:'support',limit:40}),
+  (D.as_ids||[]).length?h('details',null,h('summary',null,'이름별 주석 짝 '+fmt(K.as_ids)+'개'),table([{k:'identifier',t:'이름',mono:1},{k:'korean',t:'주석'},{k:'uses',t:'횟수',num:1},{k:'kinds',t:'종류'},{k:'sample',t:'예',mono:1,w:1}],D.as_ids,{sort:'uses',limit:50})):''));
+ return v},
+
 units(){const v=[h('h1',null,'메서드 찾기'),how('읽는 법',['메서드 하나가 1·2·3단계에서 각각 어느 묶음에 들었는지 한 줄로 봅니다.','묶음 이름을 누르면 그 묶음이, 줄을 누르면 같은 작업 묶음·같은 클래스의 메서드가 열립니다.'])];
  const cols=[{k:'unit',t:'메서드',mono:1,w:1},{k:'area',t:'업무영역'},{k:'sp',t:'1단계 구조',f:r=>nm(1,r.sp)}];
  if(has('bp'))cols.push({k:'bp',t:'2단계 행위',f:r=>nm(2,r.bp)});
@@ -640,8 +762,8 @@ units(){const v=[h('h1',null,'메서드 찾기'),how('읽는 법',['메서드 �
  VIEWS._ut=t;v.push(card('메서드 '+fmt(U.length)+'개',t));return v}
 };
 
-const NAV=[['home','처음 보는 분께','',null],['sp','1단계 구조','코드 모양','sp'],['bp','2단계 행위','호출 순서','bp'],['lp','3단계 연계','진입점→XML','lp'],['units','메서드 찾기','',null]];
-function navDraw(cur){$('#nav').replaceChildren(...NAV.map(([k,t,s,need])=>{const lv={sp:1,bp:2,lp:3}[k];return h('a',{href:'#'+k,cls:(k===cur?'on':'')+(need&&!has(need)?' off':'')+(lv?' s'+lv:'')},lv?h('span',{cls:'dot'}):'',t,s?h('small',null,s):'')}))}
+const NAV=[['home','처음 보는 분께','',null],['sp','1단계 구조','코드 모양','sp'],['bp','2단계 행위','호출 순서','bp'],['lp','3단계 연계','진입점→XML','lp'],['ast','추가 분석','SQL·라이브러리 등','ast'],['units','메서드 찾기','',null]];
+function navDraw(cur){$('#nav').replaceChildren(...NAV.map(([k,t,s,need])=>{const lv={sp:1,bp:2,lp:3,ast:4}[k];return h('a',{href:'#'+k,cls:(k===cur?'on':'')+(need&&!has(need)?' off':'')+(lv?' s'+lv:'')},lv?h('span',{cls:'dot'}):'',t,s?h('small',null,s):'')}))}
 const cache={};
 function go(k){if(!VIEWS[k]||k.startsWith('_'))k='home';closeDrawer();if(location.hash!=='#'+k)history.replaceState(null,'','#'+k);navDraw(k);
  if(!cache[k])cache[k]=h('div',null,VIEWS[k]());$('#main').replaceChildren(cache[k]);window.scrollTo(0,0)}

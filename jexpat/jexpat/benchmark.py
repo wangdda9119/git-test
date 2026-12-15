@@ -19,6 +19,7 @@ from .pipeline import run as fnd_run
 from .sp.run import run as sp_run
 from .bp.run import run as bp_run
 from .lp.run import run as lp_run
+from .asset.run import run as as_run
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench_data")
 
@@ -91,6 +92,8 @@ def _hashes(o):
     h.update({"behavior." + k: v for k, v in hb.items()})
     hl = json.load(open(os.path.join(o, "link", "table_hashes.json"), encoding="utf-8"))
     h.update({"link." + k: v for k, v in hl.items()})
+    ha = json.load(open(os.path.join(o, "asset", "table_hashes.json"), encoding="utf-8"))
+    h.update({"asset." + k: v for k, v in ha.items()})
     return h
 
 
@@ -123,6 +126,7 @@ def run_all(cdir, out, only, jobs, base_cfg):
             sp_run(o1, cfg, quiet=True)
             bp_run(o1, cfg, quiet=True)
             lp_run(o1, cfg, quiet=True)
+            as_run(o1, cfg, quiet=True)
         except Exception as e:  # 한 코퍼스 실패가 전체를 멈추지 않게
             rows.append((name, "G-RUN", "실행 오류", "gate", repr(e)[:200], "", "FAIL", ""))
             continue
@@ -132,6 +136,7 @@ def run_all(cdir, out, only, jobs, base_cfg):
         sp_run(o2, cfg, quiet=True)
         bp_run(o2, cfg, quiet=True)
         lp_run(o2, cfg, quiet=True)
+        as_run(o2, cfg, quiet=True)
         from .report_html import build as html_build, content_key
         r1, r2 = html_build(o1), html_build(o2)
         same = bool(r1 and r2) and content_key(o1) == content_key(o2)
@@ -139,7 +144,7 @@ def run_all(cdir, out, only, jobs, base_cfg):
                      "동일" if same else ("없음" if not (r1 and r2) else "다름"), "동일", "PASS" if same else "FAIL", ""))
         h1, h2 = _hashes(o1), _hashes(o2)
         diff = sorted(k for k in h1 if h1[k] != h2.get(k))
-        rows.append((name, "G0", "결정성: 2회 실행(병렬 %d / 단일) 기본·패턴·행위·연계 표 해시 동일" % jobs, "gate",
+        rows.append((name, "G0", "결정성: 2회 실행(병렬 %d / 단일) 기본·패턴·행위·연계·추가 분석 표 해시 동일" % jobs, "gate",
                      "동일" if not diff else "다름: " + ",".join(diff), "동일", "PASS" if not diff else "FAIL", ""))
         shutil.rmtree(o2, ignore_errors=True)
         con = duckdb.connect(os.path.join(o1, "fnd.duckdb"), read_only=True)
@@ -225,6 +230,21 @@ def run_all(cdir, out, only, jobs, base_cfg):
                          "PASS" if _cmp(r[k], op, th) else "FAIL", ""))
     except Exception as e:
         rows.append(("selftest", "L-RUN", "3단계 selftest 실행", "gate", repr(e)[:200], "", "FAIL", ""))
+    from .asset.verify import selftest as as_selftest
+    print("[selftest] 추가 분석 합성 정답 대조", flush=True)
+    try:
+        r = as_selftest(base_cfg, workdir=os.path.join(out, "_as_selftest"), quiet=True)
+        for k, nm, op, th in (("AS-T1", "합성: SQL 찾기 재현율", ">=", 1.0), ("AS-T1n", "합성: 사람 문장을 SQL로 본 수", "<=", 0),
+                              ("AS-T2", "합성: 테이블·동작 일치", ">=", 1.0), ("AS-T3", "합성: SQL-메서드 잇기", ">=", 1.0),
+                              ("AS-T4", "합성: 진입점 CRUD 일치", ">=", 1.0), ("AS-T5", "합성: 라이브러리 점검", ">=", 1.0),
+                              ("AS-T6", "합성: 복잡도 일치", ">=", 1.0), ("AS-T7", "합성: 닿지 않는 메서드 찾기", ">=", 1.0),
+                              ("AS-T7f", "합성: 근거 있는·접근자 메서드 오표시", "<=", 0),
+                              ("AS-T8", "합성: 외부 연동 찾기", ">=", 1.0), ("AS-T9", "합성: 약어 사전 일치", ">=", 1.0)):
+            v = float(r[k])
+            rows.append(("selftest", k, nm, "gate", "%.4f" % v, "%s %s" % (op, th),
+                         "PASS" if _cmp(v, op, th) else "FAIL", ""))
+    except Exception as e:
+        rows.append(("selftest", "A-RUN", "추가 분석 selftest 실행", "gate", repr(e)[:200], "", "FAIL", ""))
     write_report(out, rows, summ, corpora)
     return 0 if all(r[6] not in ("FAIL", "ERROR") for r in rows) else 1
 

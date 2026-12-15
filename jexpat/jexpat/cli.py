@@ -8,6 +8,8 @@
   jexpat behavior selftest              2단계 합성 정답 확인
   jexpat link run [소스] -o OUT         3단계 연계 패턴(소스를 주면 기본 단계부터. 1·2단계 결과가 있으면 함께 적음)
   jexpat link selftest                  3단계 합성 정답 확인
+  jexpat asset run [소스] -o OUT        추가 분석(SQL·CRUD, 라이브러리, 복잡도, 닿지 않는 코드, 외부 연동, 약어 사전)
+  jexpat asset selftest                 추가 분석 합성 정답 확인
   jexpat all 소스 -o OUT                구현된 단계를 순서대로 전부
   jexpat report -o OUT                  통합 보고서 report.html 다시 만들기(있는 단계 결과로)
   jexpat bench fetch|run                공개 코드로 범용 테스트
@@ -50,7 +52,8 @@ def _all(a, cfg):
     safe_build(a.out)
     print("보고서: %s" % ", ".join(os.path.join(a.out, *x) for x in (("report.md",), ("pattern", "report.md"),
                                                                     ("behavior", "report.md"),
-                                                                    ("link", "report.md"))))
+                                                                    ("link", "report.md"),
+                                                                    ("asset", "report.md"))))
 
 
 def _report(a, cfg):

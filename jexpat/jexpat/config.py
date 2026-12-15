@@ -7,7 +7,7 @@ import copy
 
 import yaml
 
-TOOL_VERSION = "0.5.3"
+TOOL_VERSION = "0.6.0"
 SCHEMA_VERSION = "fnd-1.1"
 
 FND = {
@@ -123,7 +123,21 @@ LINK = {
     "seed": 20261210,
 }
 
-DEFAULTS = {"fnd": FND, "pattern": PATTERN, "behavior": BEHAVIOR, "link": LINK}
+ASSET = {
+    # 약어 사전: 같은 조각이 든 식별자 중 이 수·비율 이상에서 같은 한글이 나와야 낱말로 본다
+    "term_min_support": 3,
+    "term_min_share": 0.6,
+    "term_min_lift": 2.0,  # 전체 구절 대비 몇 배 이상 자주 나와야 하는지(조사·흔한 말 빼기)
+    # 복잡도 등급(순환 복잡도): 이하 '하', 초과~cc_high '중', 초과 '상'
+    "cc_mid": 10,
+    "cc_high": 25,
+    # 닿지 않는 코드에서 빼는 단순 접근자(get/set/is/has + 문장 수 이하)
+    "accessor_max_stmts": 1,
+    "properties_exts": [".properties"],
+    "max_sql_text": 4000,
+}
+
+DEFAULTS = {"fnd": FND, "pattern": PATTERN, "behavior": BEHAVIOR, "link": LINK, "asset": ASSET}
 
 
 def _coerce(old, s):

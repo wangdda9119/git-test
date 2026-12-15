@@ -1,0 +1,345 @@
+"""추가 분석 합성 정답 대조(selftest).
+
+어느 실제 코드에도 맞추지 않은 가짜 프로젝트를 만들고, 심어 둔 정답과 결과를 맞춘다.
+태그 이름·애너테이션 이름·패키지 이름은 일부러 흔하지 않은 것을 쓴다(특정 프레임워크에 기대지 않는지 보려고).
+
+AS-T1 SQL 찾기: 심은 SQL을 찾은 비율(재현율) / 심은 '사람 문장'을 SQL로 잘못 본 수
+AS-T2 테이블·동작: 찾은 SQL의 테이블·C/R/U/D가 정답과 같은 비율
+AS-T3 메서드 잇기: SQL이 정답 메서드와 이어진 비율(XML 값 연결, 메서드 안, 상수 사용)
+AS-T4 진입점 CRUD: 진입점별 테이블·동작이 정답과 같은 비율
+AS-T5 라이브러리: jar 사용 파일 수·버전, 빌드 설정 버전 치환, groupId 일치
+AS-T6 복잡도: 순환 복잡도·최대 중첩이 정답과 같은 비율
+AS-T7 닿지 않는 코드: 심은 미사용 메서드를 찾은 비율 / 근거 있는 메서드를 잘못 넣은 수
+AS-T8 외부 연동: 심은 연동 지점(소켓·파일·IP·URL·DB 주소·경로)을 찾은 비율
+AS-T9 약어 사전: 심은 조각→낱말 정답과 같은 비율
+"""
+import os
+import shutil
+import tempfile
+import zipfile
+
+N_STMT = 24
+OPS = [("SELECT a.k, b.v FROM TB_A a JOIN TB_B b ON a.k = b.k WHERE a.k = #{k}", {("TB_A", "R"), ("TB_B", "R")}),
+       ("INSERT INTO TB_C (k, v) VALUES (#{k}, #{v})", {("TB_C", "C")}),
+       ("UPDATE TB_D SET v = #{v} WHERE k = #{k}", {("TB_D", "U")}),
+       ("DELETE FROM TB_E WHERE k = #{k}", {("TB_E", "D")})]
+
+
+def _w(root, rel, text, binary=False):
+    p = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "wb" if binary else "w", **({} if binary else {"encoding": "utf-8"})) as fh:
+        fh.write(text)
+
+
+def generate(root):
+    T = {"sql": {}, "units": {}, "nonsql": [], "crud": {}, "cc": {}, "dead": set(), "alive": set(), "ext": set(),
+         "terms": {}}
+    # --- XML SQL (태그 이름은 임의)
+    L = ['<?xml version="1.0" encoding="UTF-8"?>', '<qbook space="cust">']
+    line = 3
+    for i in range(N_STMT):
+        sql, tabs = OPS[i % 4]
+        if i == 5:
+            L.append('  <q key="cust.op%d">UPDATE TB_D SET v = 1' % i)
+            L.append('    <when test="x">, w = #{w}</when> WHERE k = #{k}</q>')
+            T["sql"][("XML", line)] = {("TB_D", "U")}
+            T["units"][("XML", line)] = "op%d" % i
+            line += 2
+            continue
+        if i == 6:
+            sql = "SELECT * FROM TB_A WHERE ${col} = 1 AND ROWNUM &lt; 10"
+            tabs = {("TB_A", "R")}
+        L.append('  <q key="cust.op%d">%s</q>' % (i, sql))
+        T["sql"][("XML", line)] = tabs
+        T["units"][("XML", line)] = "op%d" % i
+        line += 1
+    L.append('  <note key="cust.memo">Select the right one from the list.</note>')
+    L.append("</qbook>")
+    _w(root, "res/qbook/cust.xml", "\n".join(L) + "\n")
+    T["nonsql"].append("Select the right one from the list.")
+    # --- 공용 실행기
+    _w(root, "src/zz/core/Runner.java", """package zz.core;
+
+public class Runner {
+    public Object call(String key, Object p) {
+        return p;
+    }
+}
+""")
+    # --- DAO: 키 문자열로 XML SQL 부르기(값 연결 규칙이 채택되도록 24곳)
+    M = ["package zz.cust;", "", "import zz.core.Runner;", "", "public class CustStore {",
+         "    private Runner runner = new Runner();"]
+    for i in range(N_STMT):
+        M.append("    public Object op%d(Object p) {" % i)
+        M.append('        return runner.call("cust.op%d", p);' % i)
+        M.append("    }")
+    M.append("}")
+    _w(root, "src/zz/cust/CustStore.java", "\n".join(M) + "\n")
+    # --- 진입점(흔하지 않은 애너테이션)
+    _w(root, "src/zz/cust/Gate.java", """package zz.cust;
+
+public @interface Gate {
+}
+""")
+    _w(root, "src/zz/cust/CustDesk.java", """package zz.cust;
+
+public class CustDesk {
+    private CustStore store = new CustStore();
+
+    @Gate
+    public Object handle(Object p) {
+        store.op0(p);
+        store.op1(p);
+        store.op2(p);
+        return store.op3(p);
+    }
+
+    @Gate
+    public Object direct(Object p) {
+        return new RawStore().save(p, 1);
+    }
+}
+""")
+    T["crud"]["handle"] = {("TB_A", "R"), ("TB_B", "R"), ("TB_C", "C"), ("TB_D", "U"), ("TB_E", "D")}
+    T["crud"]["direct"] = {("TB_F", "U"), ("TB_G", "R"), ("TB_H", "R"), ("TB_K", "D")}
+    T["alive"] |= {"handle", "direct", "save", "op0", "op1", "op2", "op3"}
+    # --- 자바 안 SQL(결합·StringBuilder·상수) + 사람 문장
+    _w(root, "src/zz/cust/RawStore.java", """package zz.cust;
+
+import com.acme.util.Strs;
+import org.other.Thing;
+
+public class RawStore {
+    static final String SQL_DEL = "DELETE FROM TB_K WHERE id = ?";
+
+    public Object save(Object p, int id) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("UPDATE TB_F SET a = ? ");
+        sb.append("WHERE id = ").append(id);
+        String q = "SELECT g.x FROM TB_G g, TB_H h " + "WHERE g.id = h.id AND g.n = '" + p + "'";
+        String m1 = "Select the item.";
+        String m2 = "delete token failed: {}";
+        String m3 = "insert data : {}";
+        String m4 = "update your profile";
+        exec(SQL_DEL);
+        exec(sb.toString());
+        return exec(q + m1 + m2 + m3 + m4);
+    }
+
+    private Object exec(String s) {
+        return s;
+    }
+}
+""")
+    T["sql"][("JAVA", "UPDATE")] = {("TB_F", "U")}
+    T["sql"][("JAVA", "SELECT")] = {("TB_G", "R"), ("TB_H", "R")}
+    T["sql"][("JAVA", "DELETE")] = {("TB_K", "D")}
+    T["units"][("JAVA", "UPDATE")] = "save"
+    T["units"][("JAVA", "SELECT")] = "save"
+    T["units"][("JAVA", "DELETE")] = "save"
+    T["nonsql"] += ["Select the item.", "delete token failed: {}", "insert data : {}", "update your profile"]
+    T["alive"].add("exec")
+    # --- 라이브러리: pom + jar
+    _w(root, "pom.xml", """<?xml version="1.0"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <groupId>zz</groupId><artifactId>app</artifactId><version>9.9</version>
+  <properties><acme.ver>1.2.3</acme.ver></properties>
+  <dependencies>
+    <dependency><groupId>com.acme</groupId><artifactId>acme-util</artifactId><version>${acme.ver}</version></dependency>
+    <dependency><groupId>org.other</groupId><artifactId>other-core</artifactId><version>4.0</version></dependency>
+  </dependencies>
+  <build><plugins><plugin><artifactId>p</artifactId><dependencies>
+    <dependency><groupId>x.plugin</groupId><artifactId>plug-dep</artifactId><version>1</version></dependency>
+  </dependencies></plugin></plugins></build>
+</project>
+""")
+    jp = os.path.join(root, "web/lib/acme-util-1.2.3.jar")
+    os.makedirs(os.path.dirname(jp), exist_ok=True)
+    with zipfile.ZipFile(jp, "w") as z:
+        z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nImplementation-Title: acme util\n"
+                                           "Implementation-Version: 1.2.3\n")
+        z.writestr("com/acme/util/Strs.class", b"\xca\xfe\xba\xbe")
+        z.writestr("com/acme/util/inner/Pad.class", b"\xca\xfe\xba\xbe")
+    # --- 복잡도(정답 계산 가능)
+    _w(root, "src/zz/calc/Rules.java", """package zz.calc;
+
+import com.acme.util.Strs;
+
+public class Rules {
+    public int grade(int a, int b) {
+        int r = 0;
+        if (a > 1 && b > 1) {
+            for (int i = 0; i < a; i++) {
+                if (i % 2 == 0) {
+                    r++;
+                }
+            }
+        } else if (a < 0) {
+            r = -1;
+        } else {
+            r = 2;
+        }
+        return r;
+    }
+""" + "    public int many(int x) {\n        int r = 0;\n" + "".join(
+        "        if (x == %d) { r += %d; }\n" % (k, k) for k in range(26)) + "        return r;\n    }\n}\n")
+    T["cc"]["grade"] = (6, 3)  # if, &&, for, if, else-if → 1+5=6, 중첩 3
+    T["cc"]["many"] = (27, 1)
+    T["alive"] |= set()
+    # --- 닿지 않는 코드
+    _w(root, "src/zz/old/OldUtil.java", """package zz.old;
+
+public class OldUtil {
+    private int x;
+
+    public int getX() {
+        return x;
+    }
+
+    public int unusedA(int v) {
+        int y = v * 2;
+        return unusedB(y);
+    }
+
+    public int unusedB(int v) {
+        int z = v + 1;
+        return z;
+    }
+}
+""")
+    T["dead"] |= {"unusedA", "unusedB"}
+    # --- 외부 연동
+    _w(root, "src/zz/core/NetLink.java", """package zz.core;
+
+import java.io.FileInputStream;
+import java.net.Socket;
+
+public class NetLink {
+    @Gate2
+    public void send(String msg) throws Exception {
+        Socket s = new Socket("10.20.30.40", 7001);
+        FileInputStream in = new FileInputStream("/data/upload/in.dat");
+        String u = "http://ext.example.com/api";
+        s.close();
+        in.close();
+    }
+}
+""")
+    _w(root, "src/zz/core/Gate2.java", "package zz.core;\n\npublic @interface Gate2 {\n}\n")
+    _w(root, "conf/app.properties", "# 설정\ndb.url=jdbc:oracle:thin:@dbhost:1521:ORCL\nupload.dir=/data/upload\n")
+    T["ext"] = {("네트워크", "Socket"), ("파일", "FileInputStream"), ("IP 주소", "10.20.30.40"),
+                ("URL 주소", "http://ext.example.com/api"), ("DB 접속 주소", "jdbc:oracle:thin:@dbhost:1521:ORCL"),
+                ("파일 경로", "/data/upload")}
+    T["alive"].add("send")
+    # --- 약어 사전(주석 짝)
+    _w(root, "src/zz/cust/CustInfo.java", """package zz.cust;
+
+public class CustInfo {
+    private String custNo; // 고객번호
+    private String custNm; // 고객명
+    private String custAddr; // 고객주소
+    private String ordNo; // 주문번호
+    /** 주문일자 */
+    private String ordDt;
+    private String ordAmt; // 주문금액
+    private String acctNo; // 계좌번호
+    private String bankCd; // 은행코드
+    private String brchCd; // 지점코드
+    private String prodCd; // 상품코드
+}
+""")
+    T["terms"] = {"cust": "고객", "no": "번호", "ord": "주문", "cd": "코드"}
+    return T
+
+
+def verify(out, T):
+    import duckdb
+    con = duckdb.connect(os.path.join(out, "asset", "asset.duckdb"), read_only=True)
+    q = lambda s: con.execute(s).fetchall()
+    rows = q("select sql_id, src_kind, line, kind, text from asset_sql")
+    tabs = {}
+    for sid, op, t in [(r[0], r[2], r[1]) for r in q("select sql_id, table_name, op from asset_sql_tables")]:
+        tabs.setdefault(sid, set()).add((t, op))
+    units = {}
+    for sid, uk in q("select sql_id, unit_key from asset_sql_units"):
+        units.setdefault(sid, set()).add(uk.rsplit("#", 1)[-1].split("(")[0])
+    found = {}
+    for sid, src, line, kind, text in rows:
+        key = (src, line) if src == "XML" else (src, kind)
+        found[key] = sid
+    R = {}
+    hit = [k for k in T["sql"] if k in found]
+    R["AS-T1"] = len(hit) / len(T["sql"])
+    texts = [r[4] for r in rows]
+    R["AS-T1n"] = sum(1 for ns in T["nonsql"] for t in texts if ns in t)
+    R["AS-T2"] = sum(1 for k in hit if tabs.get(found[k], set()) == T["sql"][k]) / len(T["sql"])
+    R["AS-T3"] = sum(1 for k in hit if T["units"][k] in units.get(found[k], set())) / len(T["sql"])
+    crud = {}
+    for eu, t, ops in q("select entry_unit, table_name, ops from asset_crud"):
+        nm = eu.rsplit("#", 1)[-1].split("(")[0]
+        for o in ops:
+            crud.setdefault(nm, set()).add((t, o))
+    R["AS-T4"] = sum(1 for e, exp in T["crud"].items() if crud.get(e) == exp) / len(T["crud"])
+    jar = q("select version, files_using from lib_jars where file = 'acme-util-1.2.3.jar'")
+    dec = dict(((g, a), v) for g, a, v in q("select group_id, artifact_id, version from lib_declared"))
+    use = dict(((p, m) for p, m in q("select package, matched_by from lib_usage")))
+    checks = [bool(jar) and jar[0] == ("1.2.3", 2),
+              dec.get(("com.acme", "acme-util")) == "1.2.3",
+              ("x.plugin", "plug-dep") not in dec,
+              use.get("com.acme.util") == "jar",
+              (use.get("org.other") or "").startswith("빌드 설정")]
+    R["AS-T5"] = sum(checks) / len(checks)
+    R["_T5"] = checks
+    cc = {uk.rsplit("#", 1)[-1].split("(")[0]: (c, n) for uk, c, n in
+          q("select unit_key, cyclomatic, max_nesting from asset_complexity")}
+    R["AS-T6"] = sum(1 for k, v in T["cc"].items() if cc.get(k) == v) / len(T["cc"])
+    R["_T6"] = {k: cc.get(k) for k in T["cc"]}
+    un = {uk.rsplit("#", 1)[-1].split("(")[0] for (uk,) in q("select unit_key from asset_unreached")}
+    R["AS-T7"] = len(T["dead"] & un) / len(T["dead"])
+    R["AS-T7f"] = len(T["alive"] & un) + (1 if "getX" in un else 0)
+    whole = q("select count(*) from asset_unreached where type_fqn = 'zz.old.OldUtil' and whole_class")[0][0]
+    R["AS-T7w"] = whole == 2
+    ext = q("select category, detail from asset_external")
+    R["AS-T8"] = sum(1 for cat, needle in T["ext"] if any(c == cat and needle in d for c, d in ext)) / len(T["ext"])
+    terms = dict(q("select token, korean from asset_terms"))
+    R["AS-T9"] = sum(1 for t, k in T["terms"].items() if terms.get(t) == k) / len(T["terms"])
+    R["_T9"] = {t: terms.get(t) for t in T["terms"]}
+    con.close()
+    gates = [("AS-T1", "SQL 찾기 재현율", ">=", 1.0), ("AS-T1n", "사람 문장을 SQL로 본 수", "<=", 0),
+             ("AS-T2", "테이블·동작 일치", ">=", 1.0), ("AS-T3", "메서드 잇기", ">=", 1.0),
+             ("AS-T4", "진입점 CRUD 일치", ">=", 1.0), ("AS-T5", "라이브러리 점검", ">=", 1.0),
+             ("AS-T6", "복잡도 일치", ">=", 1.0), ("AS-T7", "닿지 않는 메서드 찾기", ">=", 1.0),
+             ("AS-T7f", "근거 있는·접근자 메서드 오표시 수", "<=", 0), ("AS-T8", "외부 연동 찾기", ">=", 1.0),
+             ("AS-T9", "약어 사전 일치", ">=", 1.0)]
+    L, ok = ["추가 분석 selftest(합성 정답 대조)"], True
+    for k, nm, op, th in gates:
+        v = R[k]
+        p = v >= th if op == ">=" else v <= th
+        ok &= p
+        L.append("  %-7s %-30s %s %s %s  %s" % (k, nm, ("%.3f" % v) if isinstance(v, float) else v, op, th,
+                                               "PASS" if p else "FAIL"))
+    L.append("  %-7s %-30s %s  %s" % ("AS-T7w", "클래스 전체 표시", R["AS-T7w"], "PASS" if R["AS-T7w"] else "FAIL"))
+    ok &= R["AS-T7w"]
+    if not ok:
+        L.append("  상세: T5=%s T6=%s T9=%s" % (R["_T5"], R["_T6"], R["_T9"]))
+    R["pass"] = ok
+    R["report_text"] = "\n".join(L)
+    return R
+
+
+def selftest(cfg, workdir=None, quiet=True):
+    from ..pipeline import run as fnd_run
+    from .run import run as as_run
+    tmp = workdir or tempfile.mkdtemp(prefix="jexpat_as_selftest_")
+    corpus = os.path.join(tmp, "corpus")
+    out = os.path.join(tmp, "out")
+    shutil.rmtree(corpus, ignore_errors=True)
+    shutil.rmtree(out, ignore_errors=True)
+    T = generate(corpus)
+    fnd_run(corpus, out, cfg["fnd"], jobs=1, quiet=quiet)
+    as_run(out, cfg, quiet=quiet)
+    res = verify(out, T)
+    if workdir is None:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return res

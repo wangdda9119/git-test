@@ -5,6 +5,6 @@
   add_commands(subparsers, common): 하위 명령 등록. 각 명령은 set_defaults(func=...)로 실행 함수를 건다.
   run_all(root, out, cfg, args): `jexpat all`에서 이 단계를 돌리는 함수(READY일 때만 호출)
 """
-from . import behavior, fnd, link, pattern
+from . import asset, behavior, fnd, link, pattern
 
-STAGES = sorted([fnd, pattern, behavior, link], key=lambda m: m.ORDER)
+STAGES = sorted([fnd, pattern, behavior, link, asset], key=lambda m: m.ORDER)
