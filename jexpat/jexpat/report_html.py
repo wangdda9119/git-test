@@ -220,6 +220,14 @@ def _as(con, have, D):
         k["as_sql_linked"] = con.execute("SELECT count(*) FROM ast.asset_sql WHERE linked_by <> ''").fetchone()[0]
         k["as_sql_dyn"] = con.execute("SELECT count(*) FROM ast.asset_sql WHERE dynamic LIKE '%치환%'").fetchone()[0]
         k["as_sql_vendor"] = con.execute("SELECT count(*) FROM ast.asset_sql WHERE vendor <> ''").fetchone()[0]
+        D["as_sql_orphan"] = [_clean_row(r) for r in _rows(
+            con, "ast", "asset_sql", ["sql_id", "src_kind", "path", "line", "unit_key", "owner", "kind", "tables",
+                                      "dynamic", "vendor", "linked_by", "text"],
+            where="WHERE coalesce(linked_by, '') = ''", order="ORDER BY path, line", limit=MAX_ROWS)]
+        for r in D["as_sql_orphan"]:
+            r["text"] = (r.get("text") or "")[:1200]
+        k["as_sql_orphan"] = con.execute("SELECT count(*) FROM ast.asset_sql WHERE coalesce(linked_by, '') = ''"
+                                         ).fetchone()[0]
     put("as_libuse", "lib_usage", "ORDER BY files DESC, package")
     put("as_jars", "lib_jars", "ORDER BY path")
     put("as_declared", "lib_declared", "ORDER BY path, group_id, artifact_id")
@@ -337,7 +345,7 @@ PAGE = """<!doctype html>
   <nav id="nav"></nav>
   <main id="main"></main>
 </div>
-<aside id="drawer" aria-hidden="true"><div class="dhead"><div><b id="dtitle"></b><div id="dsub" class="small muted mono"></div></div><button id="dclose">닫기</button></div><div id="dbody"></div></aside>
+<aside id="drawer" role="dialog" aria-modal="true"><div class="dhead"><div><b id="dtitle"></b><div id="dsub" class="small muted mono"></div></div><button id="dclose">닫기</button></div><div id="dbody"></div></aside>
 <div id="shade"></div>
 <script type="application/json" id="data">/*DATA*/</script>
 <script>/*JS*/</script>
@@ -410,9 +418,9 @@ pre.code .hl{background:var(--hole);border-radius:3px;padding:0 2px}pre.code .hl
 .say{font-size:14px;margin:0 0 10px}.say b{font-variant-numeric:tabular-nums}
 details{margin:8px 0}details summary{cursor:pointer;color:var(--acc);font-size:13px}
 .legend2{font-size:12px;color:var(--mut);margin:4px 0 0}
-#drawer{position:fixed;top:0;right:0;bottom:0;width:min(780px,100vw);background:var(--card);border-left:1px solid var(--line);z-index:20;transform:translateX(100%);transition:transform .18s ease;display:flex;flex-direction:column;box-shadow:-8px 0 24px #0000001a}
-#drawer.open{transform:none}.dhead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line)}
-#dtitle{font-size:16px}#dbody{padding:16px 18px;overflow:auto;overflow-x:hidden}.ht{table-layout:fixed}.ht td{overflow-wrap:anywhere}#shade{position:fixed;inset:0;background:#0000002e;z-index:15;display:none}#shade.open{display:block}
+#drawer{position:fixed;top:50%;left:50%;width:min(1100px,calc(100vw - 32px));max-height:calc(100vh - 48px);background:var(--card);border:1px solid var(--line);border-radius:14px;z-index:20;display:flex;flex-direction:column;box-shadow:0 24px 64px #00000040;opacity:0;pointer-events:none;transform:translate(-50%,-48%) scale(.98);transition:opacity .15s ease,transform .15s ease}
+#drawer.open{opacity:1;pointer-events:auto;transform:translate(-50%,-50%)}.dhead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:16px 24px;border-bottom:1px solid var(--line)}
+#dtitle{font-size:18px}#dbody{padding:20px 24px 24px;overflow:auto;overflow-x:hidden;font-size:14px;line-height:1.6}#dclose{font-size:14px;padding:6px 14px}body.modal{overflow:hidden}.ht{table-layout:fixed}.ht td{overflow-wrap:anywhere}#shade{position:fixed;inset:0;background:#0000006b;backdrop-filter:blur(2px);z-index:15;display:none}#shade.open{display:block}
 .empty{padding:24px;text-align:center;color:var(--mut)}
 a{color:var(--acc)}
 /* 단계 색: 1 청록, 2 주황, 3 남색 */
@@ -546,9 +554,9 @@ function codeView(src){const pre=h('pre',{cls:'code'});
   const re=/⟦H(\d+)⟧(.*?)⟦\/⟧/g;let last=0,m;while((m=re.exec(line))){row.append(line.slice(last,m.index),h('span',{cls:'hl',title:'자리 '+m[1]+': 메서드마다 값이 다름'},h('sup',null,m[1]),m[2]));last=re.lastIndex}
   row.append(line.slice(last)+'\n');pre.append(row)}return pre}
 
-// ---------- 자세히 창 ----------
-function openDrawer(title,sub,body){$('#dtitle').textContent=title;$('#dsub').textContent=sub||'';$('#dbody').replaceChildren(body);$('#drawer').classList.add('open');$('#shade').classList.add('open');$('#dbody').scrollTop=0}
-function closeDrawer(){$('#drawer').classList.remove('open');$('#shade').classList.remove('open')}
+// ---------- 자세히 창(가운데 팝업) ----------
+function openDrawer(title,sub,body){$('#dtitle').textContent=title;$('#dsub').textContent=sub||'';$('#dbody').replaceChildren(body);$('#drawer').classList.add('open');$('#shade').classList.add('open');document.body.classList.add('modal');$('#dbody').scrollTop=0;$('#dclose').focus()}
+function closeDrawer(){$('#drawer').classList.remove('open');$('#shade').classList.remove('open');document.body.classList.remove('modal')}
 $('#dclose').onclick=closeDrawer;$('#shade').onclick=closeDrawer;document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDrawer()});
 
 function methodList(list){return table([{k:'unit',t:'메서드',mono:1,w:1},{k:'area',t:'업무영역'},{k:'sp',t:'구조',f:r=>nm(1,r.sp)},{k:'bp',t:'행위',f:r=>nm(2,r.bp)},{k:'lp',t:'연계',f:r=>r.entry?nm(3,r.lp):h('span',{cls:'dim'},'-')}],list,{limit:30,ph:'메서드 찾기',onRow:openUnit,text:r=>r.unit+' '+r.type+' '+r.area})}
@@ -721,6 +729,7 @@ ast(){const v=[h('h1',{cls:'s4'},h('span',{cls:'stt s4'},'추가 분석'),'SQL·
  v.push(card('2. SQL 문장: DB 전용 문법·동적 SQL',use('DB를 바꾸면 고쳐야 할 SQL(DB 전용 문법), 전환 때 손으로 봐야 할 SQL(문자열 치환 ${}·코드에서 이어 붙인 SQL).'),
   h('p',{cls:'say'},'DB 전용 문법이 든 SQL ',h('b',null,fmt(K.as_sql_vendor)),'개 · 문자열 치환(${}) SQL ',h('b',null,fmt(K.as_sql_dyn)),'개'),
   (D.as_vendor||[]).length?table([{k:'feature',t:'문법'},{k:'family',t:'DB'},{k:'statements',t:'SQL 수',num:1},{k:'units',t:'메서드 수',num:1}],D.as_vendor,{search:false,sort:'statements'}):h('p',{cls:'dim'},'DB 전용 문법 없음'),
+  h('h3',null,'호출하는 곳을 못 찾은 SQL'+sh((D.as_sql_orphan||[]).length,K.as_sql_orphan)),h('p',{cls:'small muted'},'소스 안에서 이 SQL을 부르는 곳을 못 찾았습니다. 안 쓰는 SQL이면 전환 범위에서 뺄 수 있습니다. 다른 시스템·배치·화면에서 부를 수도 있으니 확인 후보로만 보세요.'),(D.as_sql_orphan||[]).length?sqlTable(D.as_sql_orphan,10):h('p',{cls:'dim'},'없음'),
   h('h3',null,'SQL 목록'+sh(SQ.length,K.as_sql)),h('p',{cls:'small muted'},'동적·DB 전용 문법이 든 것부터. 줄을 누르면 SQL 글이 열립니다.'),sqlTable(SQ,30)));
  // 3. 라이브러리
  const LU=D.as_libuse||[];

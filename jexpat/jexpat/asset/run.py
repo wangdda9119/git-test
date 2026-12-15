@@ -312,7 +312,7 @@ def infer_terms(id_phrase, acfg):
         for ph in phs:
             cnt.update(subs(ph))
         ok = [(s, c) for s, c in cnt.items() if c >= acfg["term_min_support"] and c / n >= acfg["term_min_share"]
-              and (c / n) / (glob[s] / N) >= acfg["term_min_lift"]]
+              and (c / n) / (glob[s] / N) >= acfg["term_min_lift"] and _edge_ok(s, phs)]
         if not ok:
             continue
         s, top = sorted(ok, key=lambda x: (-len(x[0]), -x[1], x[0]))[0]
@@ -324,8 +324,19 @@ def infer_terms(id_phrase, acfg):
             for b in toks:
                 if a != b:
                     co[a][b] += 1
+    # 늘 같이 붙어 다니는 다른 조각과 낱말이 같으면, 근거가 더 많은 쪽에만 남긴다(rate·low·high가 모두 '금리'가 되는 것 방지)
+    #  근거 많은 순으로 보며, 이미 남긴 조각과만 비교한다(서로 지워 둘 다 사라지는 것 방지)
+    drop, kept = set(), set()
+    for t in sorted(best, key=lambda t: (-best[t][1], -best[t][4], t)):
+        s, top, n, ex, nid = best[t]
+        if any(best[o][0] == s and co[t][o] / nid >= 0.5 for o in kept):
+            drop.add(t)
+        else:
+            kept.add(t)
     out = {}
     for t, (s, top, n, ex, nid) in best.items():
+        if t in drop:
+            continue
         for o, c in co[t].most_common():
             if o in best and c / nid >= 0.5 and best[o][0] != s and best[o][0] in s and len(best[o][0]) < len(s):
                 rest = s.replace(best[o][0], "", 1)
@@ -333,6 +344,22 @@ def infer_terms(id_phrase, acfg):
                     s = rest
         out[t] = (s, top, n, ex, nid)
     return out
+
+
+def _edge_ok(s, phs):
+    """낱말 중간에서 잘린 조각은 뺀다: 나올 때마다 바로 뒤(또는 앞)에 같은 글자가 붙어 있으면
+    더 긴 말의 일부로 본다(업데이트→'데이', 모니터→'모니'). 뒤·앞 글자가 여러 가지면 합성어의 한 부분으로 둔다."""
+    nxt, prv = set(), set()
+    for ph in phs:
+        for w in ph.split():
+            i = w.find(s)
+            while i >= 0:
+                nxt.add(w[i + len(s)] if i + len(s) < len(w) else "")
+                prv.add(w[i - 1] if i > 0 else "")
+                i = w.find(s, i + 1)
+    if not nxt:
+        return False
+    return not ((len(nxt) == 1 and "" not in nxt) or (len(prv) == 1 and "" not in prv))
 
 
 # ---------------------------------------------------------------- 실행
@@ -814,6 +841,7 @@ def run(out, cfg, quiet=False):
         ("AS-1d", "진입점 중 테이블이 이어진 수", "%d / %d" % (len(ent_crud), len(chains)), "", "INFO"),
         ("AS-1e", "문자열 치환(${}) SQL 수", str(dyn_sub), "", "INFO"),
         ("AS-1f", "DB 전용 문법이 든 SQL 수", str(sum(1 for s in sqls if s["vendor"])), "", "INFO"),
+        ("AS-1g", "호출하는 곳을 못 찾은 SQL 수", str(sum(1 for s in sqls if not s["units"])), "", "INFO"),
         ("AS-2", "빌드 설정 의존성 / jar 수", "%d / %d" % (len(T["lib_declared"]), len(jinfo)), "", "INFO"),
         ("AS-2b", "외부 패키지 중 출처 확인 안 됨", "%d / %d" % (sum(1 for u in use.values() if u[2] == "확인 안 됨"),
                                                     len(use)), "", "INFO"),
@@ -851,6 +879,16 @@ def _md(rows, cols, n=20):
     return L
 
 
+def short_unit(uk):
+    """'경로#패키지.클래스#메서드(인자)' → '클래스.메서드(인자)'."""
+    if not uk or "#" not in uk:
+        return uk
+    parts = uk.split("#")
+    if len(parts) >= 3:
+        return parts[-2].rsplit(".", 1)[-1] + "." + parts[-1]
+    return parts[-1].rsplit(".", 1)[-1]
+
+
 def write_report(adir, T, M):
     L = ["# 추가 분석 보고서\n",
          "기계적 규칙으로 뽑은 결과다. 업무 의미는 판단하지 않는다. 후보·추정은 사람이 확인해야 한다.\n",
@@ -862,15 +900,18 @@ def write_report(adir, T, M):
              ["테이블", "생성", "읽기", "수정", "삭제", "메서드", "진입점", "영역"])
     L.append("\n## 1b. DB 전용 문법\n")
     L += _md(T["asset_vendor"], ["문법", "DB", "SQL 수", "메서드 수"])
+    L.append("\n## 1c. 호출하는 곳을 못 찾은 SQL(안 쓰는 SQL 후보)\n")
+    L.append("소스 안에서 이 SQL을 부르는 곳을 못 찾았다. 다른 시스템·배치·화면에서 부를 수 있으니 확인 후보로만 본다.\n")
+    L += _md([(r[2], r[3], r[6], r[7]) for r in T["asset_sql"] if not r[11]], ["파일", "줄", "종류", "테이블"], 50)
     L.append("\n## 2. 라이브러리 사용(파일 많은 순)\n")
     us = sorted(T["lib_usage"], key=lambda r: (-r[3], r[0]))
     L += _md(us, ["패키지", "출처", "라이브러리", "파일", "영역"])
     L.append("\n## 3. 복잡도 상위\n")
     cx = sorted(T["asset_complexity"], key=lambda r: (-r[4], r[0]))
-    L += _md([(r[0], r[3], r[4], r[5], r[6], r[7], "예" if r[8] else "아니오") for r in cx],
+    L += _md([(short_unit(r[0]), r[3], r[4], r[5], r[6], r[7], "예" if r[8] else "아니오") for r in cx],
              ["메서드", "문장", "순환", "인지", "중첩", "등급", "패턴 안"])
     L.append("\n## 4. 닿지 않는 메서드 후보\n")
-    L += _md([(r[0], r[3], r[4], "예" if r[5] else "") for r in T["asset_unreached"]],
+    L += _md([(short_unit(r[0]), r[3], r[4], "예" if r[5] else "") for r in T["asset_unreached"]],
              ["메서드", "문장", "이유", "클래스 전체"])
     L.append("\n## 5. 외부 연동 담당 클래스\n")
     L += _md(sorted(T["asset_external_owners"], key=lambda r: (-r[4], r[0])),

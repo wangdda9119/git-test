@@ -12,6 +12,7 @@ AS-T6 복잡도: 순환 복잡도·최대 중첩이 정답과 같은 비율
 AS-T7 닿지 않는 코드: 심은 미사용 메서드를 찾은 비율 / 근거 있는 메서드를 잘못 넣은 수
 AS-T8 외부 연동: 심은 연동 지점(소켓·파일·IP·URL·DB 주소·경로)을 찾은 비율
 AS-T9 약어 사전: 심은 조각→낱말 정답과 같은 비율 / 묶음 주석으로 낱말을 잘못 만든 수 / '항목명 : 값' 주석
+AS-T3o 호출하는 곳을 못 찾은 SQL이 심은 1개와 정확히 같음
 AS-T2s 소유자 이름(SCH.TB)이 붙은 테이블과 안 붙은 테이블을 하나로 셈
 """
 import os
@@ -70,6 +71,10 @@ def generate(root):
                       '  <body>SELECT m.x FROM %s m WHERE m.k = :k</body>\n</unit>\n' % (i, tb))
         T["sql"][("XML", rel, 4)] = {("TB_M", "R")}
         T["units"][("XML", rel, 4)] = "rd%d" % i
+    _w(root, "res/qset/ITM_RD_99.xml", '<?xml version="1.0" encoding="UTF-8"?>\n<unit>\n  <code>ITM_RD_99</code>\n'
+                                       '  <body>DELETE FROM TB_M WHERE k = :k</body>\n</unit>\n')
+    T["sql"][("XML", "res/qset/ITM_RD_99.xml", 4)] = {("TB_M", "D")}
+    T["orphan"] = {"res/qset/ITM_RD_99.xml"}
     E = ['<?xml version="1.0" encoding="UTF-8"?>', "<entries>"]
     for i in range(N_ONE):
         E += ["  <entry>", "    <code>ITM_WR_%02d</code>" % i,
@@ -274,6 +279,15 @@ public class CustInfo {
     private String fixRt12m; // 기본금리
     private String fixRt24m; // 기본금리
     private String fixRt36m; // 기본금리
+    private String rateLow; // 최저 금리
+    private String rateHigh; // 최고 금리
+    private String rateFix; // 고정 금리
+    private String rateSpdA; // 가산 금리
+    private String rateSpdB; // 우대 금리
+    private String rateSpdC; // 특별 금리
+    private String loanRate; // 대출 금리
+    private String lowLimit; // 최저 한도
+    private String highLimit; // 최고 한도
     private String custNo; // 고객번호
     private String custNm; // 고객명
     private String custAddr; // 고객주소
@@ -288,7 +302,8 @@ public class CustInfo {
 }
 """)
     T["terms"] = {"cust": "고객", "no": "번호", "ord": "주문", "cd": "코드"}
-    T["no_terms"] = {"fix", "rt"}  # 한 주석을 여러 식별자가 함께 쓰는 경우: 근거 1개라 낱말로 보지 않음
+    T["terms"]["rate"] = "금리"
+    T["no_terms"] = {"fix", "rt", "spd"}  # spd는 rate와 늘 같이 나와 '금리'가 rate에만 남아야 함  # 한 주석을 여러 식별자가 함께 쓰는 경우: 근거 1개라 낱말로 보지 않음
     T["label"] = ("CustInfo", "고객 정보")  # '업무명 : 고객 정보' → 값 쪽
     return T
 
@@ -314,7 +329,9 @@ def verify(out, T):
     texts = [r[4] for r in rows]
     R["AS-T1n"] = sum(1 for ns in T["nonsql"] for t in texts if ns in t)
     R["AS-T2"] = sum(1 for k in hit if tabs.get(found[k], set()) == T["sql"][k]) / len(T["sql"])
-    R["AS-T3"] = sum(1 for k in hit if T["units"][k] in units.get(found[k], set())) / len(T["sql"])
+    R["AS-T3"] = sum(1 for k in hit if k not in T["units"] or T["units"][k] in units.get(found[k], set())) / len(T["sql"])
+    orphan = {r[0] for r in q("select path from asset_sql where coalesce(linked_by, '') = ''")}
+    R["AS-T3o"] = orphan == T["orphan"]
     crud = {}
     for eu, t, ops in q("select entry_unit, table_name, ops from asset_crud"):
         nm = eu.rsplit("#", 1)[-1].split("(")[0]
@@ -355,7 +372,7 @@ def verify(out, T):
              ("AS-T4", "진입점 CRUD 일치", ">=", 1.0), ("AS-T5", "라이브러리 점검", ">=", 1.0),
              ("AS-T6", "복잡도 일치", ">=", 1.0), ("AS-T7", "닿지 않는 메서드 찾기", ">=", 1.0),
              ("AS-T7f", "근거 있는·접근자 메서드 오표시 수", "<=", 0), ("AS-T8", "외부 연동 찾기", ">=", 1.0),
-             ("AS-T9", "약어 사전 일치", ">=", 1.0), ("AS-T9n", "묶음 주석으로 잘못 만든 낱말 수", "<=", 0)]
+             ("AS-T9", "약어 사전 일치", ">=", 1.0), ("AS-T9n", "잘못 만든 낱말 수(묶음 주석·같이 붙는 조각)", "<=", 0)]
     L, ok = ["추가 분석 selftest(합성 정답 대조)"], True
     for k, nm, op, th in gates:
         v = R[k]
@@ -365,7 +382,7 @@ def verify(out, T):
                                                "PASS" if p else "FAIL"))
     L.append("  %-7s %-30s %s  %s" % ("AS-T7w", "클래스 전체 표시", R["AS-T7w"], "PASS" if R["AS-T7w"] else "FAIL"))
     ok &= R["AS-T7w"]
-    for k, nm in (("AS-T2s", "소유자 이름 붙은 테이블 합치기"), ("AS-T9l", "'항목명 : 값' 주석에서 값 쓰기")):
+    for k, nm in (("AS-T3o", "호출하는 곳 없는 SQL만 골라냄"), ("AS-T2s", "소유자 이름 붙은 테이블 합치기"), ("AS-T9l", "'항목명 : 값' 주석에서 값 쓰기")):
         L.append("  %-7s %-30s %s  %s" % (k, nm, R[k], "PASS" if R[k] else "FAIL"))
         ok &= R[k]
     if not ok:
