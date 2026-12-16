@@ -25,9 +25,13 @@ V, I, D = "VARCHAR", "BIGINT", "DOUBLE"
 SCHEMA = {
     "sp_folders": [("folder", V), ("folder_pattern", V), ("similarity", D), ("java_files", I), ("other_files", I),
                    ("classes", I), ("units", I), ("units_in_pattern", I), ("lines", I), ("sub_dirs", V),
-                   ("roles", V), ("exts", V), ("edges", V), ("calls_out", I), ("call_targets", V), ("shapes", V)],
+                   ("roles", V), ("exts", V), ("edges", V), ("calls_out", I), ("call_targets", V), ("shapes", V),
+                   ("main_patterns", V)],
     "sp_folder_patterns": [("folder_pattern", V), ("folders", I), ("same", I), ("classes", I), ("units", I),
-                           ("common", V), ("partial", V), ("rep_folder", V), ("examples", V)],
+                           ("common", V), ("partial", V), ("rep_folder", V), ("examples", V),
+                           ("common_patterns", V), ("member_list", V)],
+    "sp_folder_classes": [("folder", V), ("type_fqn", V), ("role", V), ("shape_id", V), ("units", I),
+                          ("units_in_pattern", I), ("patterns", V), ("thin_units", I)],
 }
 KINDS = (("dir", "하위 폴더"), ("role", "클래스 역할"), ("ext", "정의 파일"), ("edge", "역할 간 호출"),
          ("pair", "같은 이름 파일"))
@@ -119,8 +123,8 @@ def _desc(feats, cnt=None, n=0):
     return " | ".join(out)
 
 
-def analyze(out, units, assign, shape_of_cls, pcfg, profiles=()):
-    """units: 1단계 단위 목록, assign: unit_id→(패턴, 거리), shape_of_cls: 클래스→모양 id."""
+def analyze(out, units, assign, shape_of_cls, pcfg, profiles=(), thin=frozenset()):
+    """units: 1단계 단위 목록, assign: unit_id→(패턴, 거리), shape_of_cls: 클래스→모양 id, thin: 얇은 틀 패턴 id."""
     import duckdb
     from ..profile import class_role
     T = {k: [] for k in SCHEMA}
@@ -165,7 +169,9 @@ def analyze(out, units, assign, shape_of_cls, pcfg, profiles=()):
         return role_memo[fqn]
 
     F = defaultdict(lambda: {"java": 0, "other": 0, "lines": 0, "feats": set(), "roles": Counter(), "classes": set(),
-                             "units": 0, "inpat": 0, "out": 0, "targets": Counter(), "shapes": Counter()})
+                             "units": 0, "inpat": 0, "out": 0, "targets": Counter(), "shapes": Counter(),
+                             "pats": Counter()})
+    C = defaultdict(lambda: {"units": 0, "inpat": 0, "thin": 0, "pats": Counter()})
     for path, d, ext in files:
         if ext == ".java":
             f = F[biz(d)]
@@ -215,6 +221,16 @@ def analyze(out, units, assign, shape_of_cls, pcfg, profiles=()):
             continue
         F[b]["units"] += 1
         F[b]["inpat"] += u["unit_id"] in assign
+        c = C[top(u["type_fqn"])]
+        c["units"] += 1
+        if u["unit_id"] in assign:
+            pid = assign[u["unit_id"]][0]
+            c["inpat"] += 1
+            c["pats"][pid] += 1
+            if pid in thin:
+                c["thin"] += 1
+            else:
+                F[b]["pats"][pid] += 1
     # 묶기: 큰 폴더부터 대표
     th = pcfg.get("folder_similar", 0.8)
     lay = {b: frozenset(x for x in F[b]["feats"] if x.startswith(("dir:", "ext:"))) for b in F}
@@ -253,9 +269,14 @@ def analyze(out, units, assign, shape_of_cls, pcfg, profiles=()):
         allf = [F[b]["feats"] for b in g]
         common = set.intersection(*allf) if allf else set()
         partial = set.union(*allf) - common
+        # 틀 안 폴더 절반 이상이 가진 메서드 패턴(얇은 틀 제외) = 공통 세부 틀
+        pc = Counter(x for b in g for x in F[b]["pats"])
+        cp = sorted((x for x, n in pc.items() if n * 2 >= len(g)), key=lambda x: (-pc[x], x))
         T["sp_folder_patterns"].append((pid, len(g), sum(1 for b in g if lay[b] == lay[g[0]]),
                                         sum(len(F[b]["classes"]) for b in g), sum(F[b]["units"] for b in g),
-                                        _desc(common), _desc(partial, Counter(x for a in allf for x in a), len(g)), g[0], ", ".join(sorted(g)[:5])))
+                                        _desc(common), _desc(partial, Counter(x for a in allf for x in a), len(g)), g[0],
+                                        ", ".join(sorted(g)[:5]), ", ".join("%s(%d/%d)" % (x, pc[x], len(g)) for x in cp[:10]),
+                                        "\n".join(sorted(b or "(최상위)" for b in g))))
     T["sp_folder_patterns"].sort(key=lambda r: (-r[1], -r[3], r[0]))
     for b in sorted(F):
         f = F[b]
@@ -265,7 +286,13 @@ def analyze(out, units, assign, shape_of_cls, pcfg, profiles=()):
                                 ", ".join("%s %d" % (r, n) for r, n in sorted(f["roles"].items(), key=lambda x: (-x[1], x[0]))),
                                 _fmt(f["feats"], "ext"), _fmt(f["feats"], "edge"), f["out"],
                                 ", ".join("%s(%d)" % (t or "(최상위)", n) for t, n in f["targets"].most_common(3)),
-                                ", ".join("%s(%d)" % (s, n) for s, n in f["shapes"].most_common(3))))
+                                ", ".join("%s(%d)" % (s, n) for s, n in f["shapes"].most_common(3)),
+                                ", ".join("%s(%d)" % (x, n) for x, n in f["pats"].most_common(3))))
+        for t in sorted(f["classes"]):
+            c = C.get(t) or {"units": 0, "inpat": 0, "thin": 0, "pats": Counter()}
+            T["sp_folder_classes"].append((b or "(최상위)", t, role(t), shape_of_cls.get(t), c["units"], c["inpat"],
+                                           ", ".join("%s(%d)" % (x, n) for x, n in sorted(c["pats"].items(), key=lambda x: (-x[1], x[0]))),
+                                           c["thin"]))
     stats = {"role_dir_names": R, "folders": len(F), "patterns": len(gid),
              "in_pattern": sum(1 for b in F if member[b][0] in gid)}
     return T, stats

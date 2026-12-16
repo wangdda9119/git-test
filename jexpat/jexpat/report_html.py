@@ -126,9 +126,15 @@ def _sp(con, have, D):
                                                        limit=MAX_ROWS)]
         D["sp_folder_patterns"] = [_clean_row(r) for r in _rows(con, "sp", "sp_folder_patterns",
                                                                order="ORDER BY folders DESC, folder_pattern")]
+    if "sp_folder_classes" in have["sp"]:
+        D["sp_folder_classes"] = [_clean_row(r) for r in _rows(con, "sp", "sp_folder_classes",
+                                                               order="ORDER BY folder, type_fqn", limit=MAX_ROWS)]
+    if "sp_shapes" in have["sp"]:
+        D["sp_shapes"] = [_clean_row(r) for r in _rows(con, "sp", "sp_shapes", order="ORDER BY classes DESC, shape_id",
+                                                      limit=200)]
     pats = _rows(con, "sp", "sp_patterns", ["pattern_id", "scope", "members", "variants", "areas", "area_list",
                                              "classes", "loc", "holes", "quality", "generated_suspect", "rep_unit",
-                                             "inherited_from", "template_source"],
+                                             "inherited_from", "template_source", "thin"],
                  order="ORDER BY members DESC, pattern_id")
     for p in pats:
         # 대표 메서드의 실제 코드(빈칸 자리는 ⟦H1⟧값⟦/⟧ 표시). 기호로 바꾼 비교 형태는 catalog.html에 있다.
@@ -683,18 +689,31 @@ home(){const v=[h('h1',null,'처음 보는 분께'),h('p',{cls:'lead'},'소스 �
   h('p',{cls:'small muted'},'원본 표: ',h('a',{href:'report.md'},'report.md'),' · ',h('a',{href:'pattern/report.md'},'pattern/report.md'),' · ',h('a',{href:'behavior/report.md'},'behavior/report.md'),' · ',h('a',{href:'link/report.md'},'link/report.md'),' · ',h('a',{href:'asset/report.md'},'asset/report.md'),' · 각 폴더 csv/')));
  return v},
 
-sp(){const v=[h('h1',{cls:'s1'},stTag(1),'코드 모양이 같은 메서드'),
-  how('읽는 법',['한 줄 = 한 묶음. 같은 묶음의 메서드는 변수 이름·값만 다르고 코드 구조가 같습니다.','"호출 갈래"가 2 이상이면 모양은 같아도 부르는 메서드가 달라 2단계에서 갈라진 것입니다.','줄을 누르면 대표 코드, 다른 자리의 값, 2·3단계에서 어떻게 나뉘는지가 열립니다.'])];
- const rows=(D.sp_patterns||[]).map(p=>{const L=U_SP[p.pattern_id]||[];return Object.assign({},p,{_bp:countBy(L,'bp').filter(x=>x[0]).length,_lp:countBy(L.filter(u=>u.entry),'lp').filter(x=>x[0]).length})});
+sp(){const v=[h('h1',{cls:'s1'},stTag(1),'업무 폴더와 코드 모양'),
+  how('읽는 법',['위에서 아래로: 업무 폴더 → 폴더 틀(구성이 같은 업무 폴더 묶음) → 클래스 모양 → 메서드 세부 틀.','폴더 틀 줄을 누르면 든 폴더와 공통 세부 틀이, 업무 폴더 줄을 누르면 그 폴더의 클래스가 열립니다.','메서드 세부 틀 중 틀이 짧은 것(감싸기·단순 위임)은 "얇은 틀"로 따로 접어 두었습니다.'])];
+ const pidList=t=>h('span',null,...String(t||'').split(/,\s*/).filter(Boolean).map((x,i)=>{const m=x.match(/^(SP-[^()]+)(\(.*\))?$/);return h('span',null,i?', ':'',m?nm(1,m[1]):x,m&&m[2]?h('span',{cls:'dim small'},m[2]):'')}));
+ const FC=D.sp_folder_classes||[];
+ const openFolder=f=>{const L=FC.filter(c=>c.folder===f.folder);openDrawer(f.folder,'업무 폴더 · 클래스 '+L.length+'개',h('div',null,
+   h('div',{cls:'kv'},...[['폴더 틀',f.folder_pattern||'없음'],['하위 폴더',f.sub_dirs||'-'],['역할',f.roles||'-'],['정의 파일',f.exts||'-'],['역할 간 호출',f.edges||'-'],['주요 세부 틀',f.main_patterns?pidList(f.main_patterns):'-']].flatMap(([k,x])=>[h('div',null,k),h('div',null,x)])),
+   h('h3',null,'클래스'),table([{k:'type_fqn',t:'클래스',mono:1,w:1,f:r=>r.type_fqn.split('.').pop()},{k:'role',t:'역할'},{k:'shape_id',t:'클래스 모양',mono:1},{k:'units',t:'비교 메서드',num:1},{k:'units_in_pattern',t:'세부 틀에 듦',num:1},{k:'thin_units',t:'그중 얇은 틀',num:1},{k:'patterns',t:'세부 틀',w:1,f:r=>r.patterns?pidList(r.patterns):h('span',{cls:'dim'},'-')}],L,{limit:100,search:L.length>15})))};
+ const openFP=p=>{const names=String(p.member_list||'').split('\n').filter(Boolean);const F=(D.sp_folders||[]).filter(f=>names.includes(f.folder));openDrawer(p.folder_pattern,'폴더 틀 · 업무 폴더 '+p.folders+'개',h('div',null,
+   h('div',{cls:'kv'},h('div',null,'공통'),h('div',null,p.common||'-'),h('div',null,'일부'),h('div',null,p.partial||'-'),h('div',null,'공통 세부 틀'),h('div',null,p.common_patterns?pidList(p.common_patterns):'-')),
+   h('h3',null,'든 업무 폴더'),table([{k:'folder',t:'업무 폴더',mono:1,w:1},{k:'similarity',t:'배치 겹침',num:1},{k:'classes',t:'클래스',num:1},{k:'sub_dirs',t:'하위 폴더',mono:1},{k:'roles',t:'역할'}],F,{sort:'classes',limit:100,onRow:openFolder})))};
+ if((D.sp_folders||[]).length){const fp=D.sp_folder_patterns||[];
+  v.push(card('업무 폴더 '+fmt(D.sp_folders.length)+'개 · 폴더 틀 '+fp.length+'개',
+   h('p',{cls:'small muted',style:'margin-top:-4px'},'업무 폴더 = 여러 곳에 되풀이되는 하위 폴더(biz·service·mapper 같은 역할 폴더)를 건너뛰고 올라가 만나는 폴더. 폴더 틀 = 하위 폴더·정의 파일 배치가 비슷한 업무 폴더 묶음입니다.'),
+   fp.length?table([{k:'folder_pattern',t:'폴더 틀',mono:1},{k:'folders',t:'폴더',num:1},{k:'classes',t:'클래스',num:1},{k:'common',t:'공통 구성',w:1},{k:'common_patterns',t:'공통 세부 틀',w:1,f:r=>r.common_patterns?pidList(r.common_patterns):h('span',{cls:'dim'},'-')}],fp,{sort:'folders',search:false,onRow:openFP}):h('p',{cls:'small muted'},'배치가 비슷한 업무 폴더가 2개 이상인 틀이 없습니다.'),
+   h('h3',null,'업무 폴더'),table([{k:'folder',t:'업무 폴더',mono:1,w:1},{k:'folder_pattern',t:'폴더 틀',mono:1},{k:'classes',t:'클래스',num:1},{k:'units',t:'비교 메서드',num:1},{k:'units_in_pattern',t:'세부 틀에 듦',num:1},{k:'sub_dirs',t:'하위 폴더',mono:1},{k:'exts',t:'정의 파일',mono:1},{k:'main_patterns',t:'주요 세부 틀',w:1,f:r=>r.main_patterns?pidList(r.main_patterns):h('span',{cls:'dim'},'-')}],D.sp_folders,{sort:'classes',limit:50,onRow:openFolder})))}
+ if((D.sp_shapes||[]).length)v.push(card('클래스 모양 '+D.sp_shapes.length+'개',h('p',{cls:'small muted',style:'margin-top:-4px'},'가진 메서드 세부 틀의 조합이 같은 클래스 묶음입니다(- = 세부 틀에 안 든 메서드).'),
+   table([{k:'shape_id',t:'모양',mono:1},{k:'classes',t:'클래스',num:1},{k:'n_methods',t:'메서드',num:1},{k:'patterns',t:'구성',w:1,f:r=>h('span',null,...String(r.patterns||'').split(' + ').map((x,i)=>h('span',null,i?' + ':'',x.startsWith('SP-')?nm(1,x):x)))},{k:'example',t:'예',mono:1,w:1,f:r=>String(r.example||'').split('.').pop()}],D.sp_shapes,{sort:'classes',limit:30,search:false})));
+ const all=(D.sp_patterns||[]).map(p=>{const L=U_SP[p.pattern_id]||[];return Object.assign({},p,{_bp:countBy(L,'bp').filter(x=>x[0]).length,_lp:countBy(L.filter(u=>u.entry),'lp').filter(x=>x[0]).length})});
+ const rows=all.filter(p=>!p.thin),thin=all.filter(p=>p.thin);
  const cols=[{k:'pattern_id',t:'묶음',f:r=>nm(1,r.pattern_id),sort:r=>r.members},{k:'members',t:'메서드 수',num:1},{k:'areas',t:'업무영역',num:1},{k:'rep_unit',t:'대표 메서드',mono:1,w:1},{k:'loc',t:'코드 줄 합',num:1}];
  if(has('bp'))cols.push({k:'_bp',t:'호출 갈래',num:1,tip:'2단계에서 몇 가지 행위로 나뉘었나',f:r=>r._bp>1?h('b',null,r._bp+'가지'):r._bp+'가지'});
  if(has('lp'))cols.push({k:'_lp',t:'연결 모양',num:1,tip:'진입점의 3단계 연결 모양 가짓수',f:r=>r._lp?r._lp+'가지':h('span',{cls:'dim'},'-')});
- if((D.sp_folders||[]).length){const fp=D.sp_folder_patterns||[];
-  v.push(card('업무 폴더 '+fmt(D.sp_folders.length)+'개 · 폴더 틀 '+fp.length+'개',
-   h('p',{cls:'small muted',style:'margin-top:-4px'},'업무 폴더 = 여러 곳에 되풀이되는 하위 폴더(biz·service·mapper 같은 역할 폴더)를 건너뛰고 올라가 만나는 폴더. 폴더 틀 = 하위 폴더·정의 파일 배치가 같은 업무 폴더 묶음입니다.'),
-   fp.length?table([{k:'folder_pattern',t:'폴더 틀',mono:1},{k:'folders',t:'폴더',num:1},{k:'same',t:'배치 같음',num:1},{k:'classes',t:'클래스',num:1},{k:'common',t:'공통',w:1},{k:'partial',t:'일부(가진 폴더/전체)',w:1}],fp,{sort:'folders',search:false}):h('p',{cls:'small muted'},'배치가 같은 업무 폴더가 2개 이상인 틀이 없습니다.'),
-   h('details',null,h('summary',null,'업무 폴더 목록'),table([{k:'folder',t:'업무 폴더',mono:1,w:1},{k:'folder_pattern',t:'폴더 틀',mono:1},{k:'classes',t:'클래스',num:1},{k:'units',t:'비교 메서드',num:1},{k:'units_in_pattern',t:'구조 묶음에 듦',num:1},{k:'sub_dirs',t:'하위 폴더',mono:1},{k:'roles',t:'역할'},{k:'exts',t:'정의 파일',mono:1},{k:'calls_out',t:'다른 폴더 호출',num:1}],D.sp_folders,{sort:'classes',limit:50}))))}
- v.push(card('구조 묶음 '+rows.length+'개',table(cols,rows,{sort:'members',onRow:r=>openPattern(1,r.pattern_id),text:r=>NAME[1][r.pattern_id]+' '+r.pattern_id+' '+r.rep_unit+' '+r.area_list})));
+ const ptab=list=>table(cols,list,{sort:'members',onRow:r=>openPattern(1,r.pattern_id),text:r=>NAME[1][r.pattern_id]+' '+r.pattern_id+' '+r.rep_unit+' '+r.area_list});
+ v.push(card('메서드 세부 틀 '+rows.length+'개'+(thin.length?' (+ 얇은 틀 '+thin.length+'개)':''),rows.length?ptab(rows):h('p',{cls:'small muted'},'얇은 틀 말고는 없습니다.'),
+  thin.length?h('details',null,h('summary',null,'얇은 틀 '+thin.length+'개 — 틀이 짧은 감싸기·단순 위임 메서드'),ptab(thin)):''));
  if(D.sp_uncovered)v.push(card('어느 구조 묶음에도 안 든 클래스 ('+fmt(K.sp_uncovered)+')',h('p',{cls:'small muted',style:'margin-top:-4px'},'비슷한 모양이 없어 따로 봐야 하는 클래스입니다. 긴 순서.'),
   table([{k:'class_fqn',t:'클래스',mono:1,w:1},{k:'methods',t:'메서드',num:1},{k:'lines',t:'줄',num:1},{k:'reason',t:'안 묶인 이유',w:1},{k:'similar_count',t:'비슷한 클래스',num:1}],D.sp_uncovered,{sort:'lines',limit:50})));
  return v},

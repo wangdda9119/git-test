@@ -86,7 +86,27 @@ def write_all(pdir, T, pats, cov, cst, sc, pcfg, units, root, hashes):
     a("- 하는 일: 모양이 같고 이름·값만 다른 메서드를 묶어, 공통 틀과 '클래스마다 다른 곳(빈칸)'을 보여준다.")
     a("- 도구는 계산한 사실만 적는다. 패턴에 이름을 붙이거나 의미를 해석하지 않는다. 묶이지 않은 것은 억지로 묶지 않고 5번 목록에 남긴다.\n")
 
-    a("## 0. 한눈에 보기\n")
+    fo = cov.get("folders") or {}
+    if T.get("sp_folders"):
+        a("## 업무 폴더 단위(먼저 보기)\n")
+        a("- 업무 폴더: 여러 폴더 아래 되풀이되는 하위 폴더 이름(역할 폴더: %s)을 건너뛰고 올라가 처음 만나는 폴더."
+          % (", ".join(fo.get("role_dir_names") or []) or "없음 → 파일 폴더 그대로"))
+        a("- 폴더 틀: 하위 폴더·정의 파일 확장자 배치가 비슷한(가장 흔한 배치와 겹침 비율 %.2f 이상) 업무 폴더 묶음. 역할·호출은 틀 안의 공통/일부로 보임."
+          % pcfg.get("folder_similar", 0.7))
+        a("- 업무 폴더 %d개, 폴더 틀 %d개, 틀에 든 폴더 %d개\n" % (fo.get("folders", 0), fo.get("patterns", 0), fo.get("in_pattern", 0)))
+        if T["sp_folder_patterns"]:
+            a(_tbl(["폴더 틀", "폴더", "배치 완전 같음", "클래스", "비교 단위", "공통", "일부(가진 폴더 수)", "공통 세부 틀(가진 폴더 수)", "예"],
+                   [(r[0], r[1], r[2], r[3], r[4], r[5].replace("|", "/"), r[6].replace("|", "/"), r[9] or "-", r[8])
+                    for r in T["sp_folder_patterns"][:30]]))
+            a("\n- 공통 세부 틀: 틀 안 폴더 절반 이상에 나오는 메서드 패턴(아래 2절). 얇은 틀(틀 %d줄 이하)은 뺐다." % pcfg.get("thin_max_lines", 5))
+        a("\n업무 폴더 목록(상위 50, 전체: `csv/sp_folders.csv`)\n")
+        rows = sorted(T["sp_folders"], key=lambda r: (-r[5], r[0]))[:50]
+        a(_tbl(["업무 폴더", "폴더 틀", "자바", "기타 파일", "클래스", "비교 단위", "패턴에 든 단위", "하위 폴더", "역할", "정의 파일", "다른 폴더 호출", "주요 세부 틀"],
+               [(r[0], r[1] or "-", r[3], r[4], r[5], r[6], r[7], r[9], r[10], r[11], r[13], r[16] or "-") for r in rows]))
+        a("\n폴더별 클래스(클래스 모양·메서드 패턴): `csv/sp_folder_classes.csv`")
+        a("")
+
+    a("## 0. 한눈에 보기(메서드 단위)\n")
     a(_tbl(["기준", "전체", "패턴에 들어감", "비율"], [(r[0], r[1], r[2], _pct(r[3])) for r in T["sp_overview"]]))
     a("\n- 클래스는 메서드 하나라도 패턴에 들어가면 '들어감'으로 센다.")
     a("- 코드 줄 비율이 클래스 비율보다 낮으면, 길고 복잡한 코드일수록 서로 모양이 달라 묶이지 않았다는 뜻이다.\n")
@@ -117,34 +137,19 @@ def write_all(pdir, T, pats, cov, cst, sc, pcfg, units, root, hashes):
            [[rs] + [cnt[(rs, sz)] for sz in sizes] + [sum(cnt[(rs, sz)] for sz in sizes)] for rs in _reasons(pcfg)]))
     a("")
 
-    fo = cov.get("folders") or {}
-    if T.get("sp_folders"):
-        a("## 0b. 업무 폴더 단위\n")
-        a("- 업무 폴더: 여러 폴더 아래 되풀이되는 하위 폴더 이름(역할 폴더: %s)을 건너뛰고 올라가 처음 만나는 폴더."
-          % (", ".join(fo.get("role_dir_names") or []) or "없음 → 파일 폴더 그대로"))
-        a("- 폴더 틀: 하위 폴더·정의 파일 확장자 배치가 비슷한(가장 흔한 배치와 겹침 비율 %.2f 이상) 업무 폴더 묶음. 역할·호출은 틀 안의 공통/일부로 보임."
-          % pcfg.get("folder_similar", 0.7))
-        a("- 업무 폴더 %d개, 폴더 틀 %d개, 틀에 든 폴더 %d개\n" % (fo.get("folders", 0), fo.get("patterns", 0), fo.get("in_pattern", 0)))
-        if T["sp_folder_patterns"]:
-            a(_tbl(["폴더 틀", "폴더", "배치 완전 같음", "클래스", "비교 단위", "공통", "일부(가진 폴더 수)", "예"],
-                   [(r[0], r[1], r[2], r[3], r[4], r[5].replace("|", "/"), r[6].replace("|", "/"), r[8]) for r in T["sp_folder_patterns"][:30]]))
-        a("\n업무 폴더 목록(상위 50, 전체: `csv/sp_folders.csv`)\n")
-        rows = sorted(T["sp_folders"], key=lambda r: (-r[5], r[0]))[:50]
-        a(_tbl(["업무 폴더", "폴더 틀", "자바", "기타 파일", "클래스", "비교 단위", "패턴에 든 단위", "하위 폴더", "역할", "정의 파일", "다른 폴더 호출"],
-               [(r[0], r[1] or "-", r[3], r[4], r[5], r[6], r[7], r[9], r[10], r[11], r[13]) for r in rows]))
-        a("")
-
     a("## 1. 지표\n")
     a(_tbl(["ID", "내용", "값", "기준", "판정"], T["sp_metrics"]))
 
     a("\n## 2. 패턴별 상세\n")
     a("읽는 법: 아래 코드는 **대표 클래스의 실제 원문**이다. `⟦H1 값⟧`은 클래스마다 다른 자리(빈칸)이고 지금 보이는 값은 대표 클래스의 값이다.")
     a("`[선택 71%]`이 붙은 줄은 구성원 중 71%만 가진 줄이다. 나머지 줄은 90% 이상이 똑같이 가진 줄이다.")
-    a("'호출 순서'는 틀에 적힌 메서드 호출 이름을 위에서부터 그대로 늘어놓은 것이다.\n")
+    a("'호출 순서'는 틀에 적힌 메서드 호출 이름을 위에서부터 그대로 늘어놓은 것이다.")
+    a("'(얇은 틀)'은 틀이 %d줄 이하인 패턴이다(감싸기·단순 위임 등). 구성원은 많아도 전환 규칙으로는 단순한 편이라 따로 표시한다.\n"
+      % pcfg.get("thin_max_lines", 5))
     for p, row in list(zip(pats, T["sp_patterns"]))[:pcfg["catalog_top"]]:
         pid = row[0]
         sm = p["summary"]
-        a("### %s\n" % pid)
+        a("### %s%s\n" % (pid, " (얇은 틀)" if p.get("thin") else ""))
         a("- 구성원 %d개(클래스 %d개), 업무영역 %d개: %s%s" % (row[2], row[6], row[4], row[5][:150],
                                                      " · 생성 코드 의심" if row[14] else ""))
         a("- 호출 순서: %s" % (" → ".join(sm["calls"]) or "(호출 없음)"))

@@ -24,7 +24,7 @@ SCHEMA = {
                     ("area_list", V), ("classes", I), ("loc", I), ("n_required", I), ("n_optional", I),
                     ("holes", I), ("untyped_holes", I), ("specificity", D), ("quality", V),
                     ("generated_suspect", B), ("rep_unit", V), ("inherited_from", V), ("calls_in_order", V),
-                    ("trivial_holes", I), ("template", V), ("template_source", V)],
+                    ("trivial_holes", I), ("template", V), ("template_source", V), ("thin", B)],
     "sp_template_lines": [("pattern_id", V), ("line_no", I), ("depth", I), ("required", B), ("presence", D),
                           ("text", V), ("source_text", V), ("other_shape", D), ("absent", D), ("other_shapes", V)],
     "sp_holes": [("pattern_id", V), ("hole_no", I), ("line_no", I), ("pos", I), ("type", V), ("required", B),
@@ -176,6 +176,7 @@ def run(out, cfg, quiet=False, root=None):
         tp.update(members=mem, units=us, weight=w, areas=areas,
                   scope="M" if len(areas) >= pcfg["min_areas"] else "S",
                   generated=w >= pcfg["generated_size"] and h1c.most_common(1)[0][1] / w >= pcfg["generated_identical"])
+        tp["thin"] = len(tp["lines"]) <= pcfg.get("thin_max_lines", 5)
         pats.append(tp)
     pats.sort(key=lambda p: (-p["weight"], p["sig"]))
     used = set()
@@ -230,7 +231,7 @@ def run(out, cfg, quiet=False, root=None):
                                  "\n".join("  " * t["depth"] + ("" if t["required"] else "[선택] ")
                                            + t["text"] for t in p["lines"]),
                                  "\n".join("  " * t["depth"] + ("" if t["required"] else "[선택] ")
-                                           + t["raw"] for t in p["lines"])))
+                                           + t["raw"] for t in p["lines"]), p["thin"]))
         for t in p["lines"]:
             T["sp_template_lines"].append((p["id"], t["no"], t["depth"], t["required"], t["presence"], t["text"],
                                            t["raw"], t["other"], t["absent"],
@@ -263,7 +264,8 @@ def run(out, cfg, quiet=False, root=None):
     T["sp_class_shapes"] = sorted((t, shape_id[s]) for t, s in shape_of.items() if s in shape_id)
     # 폴더(업무) 단위
     from ..profile import selected as _profiles
-    ft, fst = FO.analyze(out, units, assign, dict(T["sp_class_shapes"]), pcfg, _profiles(out, cfg))
+    ft, fst = FO.analyze(out, units, assign, dict(T["sp_class_shapes"]), pcfg, _profiles(out, cfg),
+                         {p["id"] for p in pats if p["thin"]})
     T.update(ft)
     log("  업무 폴더 %d개, 폴더 틀 %d개(틀에 든 폴더 %d), 역할 폴더 이름 %d개" % (
         fst["folders"], fst["patterns"], fst["in_pattern"], len(fst["role_dir_names"])))

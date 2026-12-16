@@ -7,7 +7,7 @@ import copy
 
 import yaml
 
-TOOL_VERSION = "0.7.0"
+TOOL_VERSION = "0.7.1"
 SCHEMA_VERSION = "fnd-1.2"
 
 FND = {
@@ -85,6 +85,7 @@ PATTERN = {
     "folder_role_min_parents": 3,   # 업무 폴더: 이 수 이상의 서로 다른 부모 폴더 아래 되풀이되는 폴더 이름 = 역할 폴더
     "folder_similar": 0.7,          # 업무 폴더 묶기: 하위 폴더·정의 파일 배치 겹침 비율(Jaccard) 이 값 이상이면 같은 틀
     "folder_min_members": 2,        # 폴더 틀이 되는 최소 업무 폴더 수
+    "thin_max_lines": 5,            # 틀 줄 수가 이 값 이하인 메서드 패턴 = 얇은 틀(단순 위임·감싸기). 보고서에서 따로 접어 보임
 }
 
 BEHAVIOR = {
