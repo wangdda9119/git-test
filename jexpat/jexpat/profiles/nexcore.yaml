@@ -1,0 +1,56 @@
+# NEXCORE 계열 프레임워크 프로필(초안).
+# 근거: 프레임워크가 쓰는 정의 파일 확장자(.xsql .uio .xio .fio)와 패키지(nexcore.framework.).
+# 담는 것은 프레임워크 규약뿐이다. 특정 프로젝트 이름·값은 넣지 않는다.
+name: nexcore
+title: NEXCORE
+detect:
+  file_exts: [.xsql, .uio, .xio, .fio]
+  imports: [nexcore.framework.]
+  min_score: 2
+fnd:
+  xml_exts: [.xsql, .uio, .xio, .fio]   # 내용 판별(xml_sniff)이 꺼져 있어도 읽도록
+# 클래스 이름 접두어 → 역할 이름(폴더 틀·보고서 표시용). 긴 접두어부터 맞춘다.
+class_roles:
+  PU: PU
+  FU: FU
+  DU: DU
+  BU: BU
+  DBIO_: DBIO
+resources:
+  - kind: XSQL
+    title: SQL 정의
+    exts: [.xsql]
+    format: xml
+    items: {tags: [select, insert, update, delete, procedure, statement], key: id}
+    link: [same_name]
+    item_link: literal     # SQL 이름은 같은 이름 클래스 안에서 문자열로 부른다
+  - kind: UIO
+    title: 메서드 입출력 정의
+    exts: [.uio]
+    format: xml
+    items: {tags: [method], key: id}
+    fields: {tags: [field], key: id, sections: [input, output], groups: [dataSet, recordSet],
+             flags: [cryptoType, validationType]}
+    link: [same_name]
+    item_link: method
+  - kind: XIO
+    title: 공유 전문 레이아웃
+    exts: [.xio]
+    format: xml
+    props: [name, description, fixedLength]
+    fields: {tags: [field], key: id, groups: [dataSet, recordSet], flags: [cryptoType, validationType]}
+    link: [literal]
+  - kind: FIO
+    title: 파일 레이아웃
+    exts: [.fio]
+    format: xml
+    props: [name, encoding, fileType]
+    fields: {tags: [field], key: id}
+    link: [literal]
+  - kind: SH
+    title: 배치 실행 스크립트
+    exts: [.sh]
+    format: text
+    # 스크립트 머리 주석에서 뽑을 항목(정규식 첫 묶음). 형식이 다르면 비어 있게 된다.
+    header: {program: '프로그램[ \t]*:[ \t]*(\S+)', name: '배[ \t]*치[ \t]*명[ \t]*:[ \t]*([^\n]+)', desc: '설[ \t]*명[ \t]*:[ \t]*([^\n]+)'}
+    link: [same_name]

@@ -145,6 +145,56 @@ def verify(out, manifest_path, write=True):
     return res
 
 
+def _gen_folders(root):
+    """업무 폴더 점검용 합성 소스. 폴더·확장자 이름은 모두 임의.
+    정답: 업무 폴더 = ord, pay, dlv, cst, adm, misc / 틀 A = {ord, pay, dlv}(api·core·res + .qmap, ord는 core/impl 더 가짐),
+    틀 B = {cst, adm}(api·core) / misc(하위 폴더 없음)는 틀 없음 / 테스트 폴더는 세지 않음."""
+    def w(rel, text):
+        p = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def cls(rel, pkg, name, body="return p;"):
+        w(rel, "package %s;\npublic class %s {\n    public Object run(Object p) {\n        Object a = p;\n"
+               "        Object b = a;\n        %s\n    }\n}\n" % (pkg, name, body))
+    base = "app/src/main/java/zz/shop/"
+    for biz, mod in (("ord", "app"), ("pay", "app"), ("dlv", "app"), ("cst", "app"), ("adm", "adm")):
+        b = (base if mod == "app" else "adm/src/main/java/zz/shop/") + biz + "/"
+        pk = "zz.shop." + biz
+        N = biz.capitalize()
+        cls(b + "core/%sCore.java" % N, pk + ".core", N + "Core")
+        cls(b + "api/%sApi.java" % N, pk + ".api", N + "Api", "return new %s.core.%sCore().run(b);" % (pk, N))
+        if biz in ("ord", "pay", "dlv"):
+            w(b + "res/%sApi.qmap" % N, "<?xml version=\"1.0\"?>\n<qmap><q id=\"run\">x</q></qmap>\n")
+    cls(base + "ord/core/impl/OrdImpl.java", "zz.shop.ord.core.impl", "OrdImpl")
+    cls("app/src/main/java/zz/misc/Misc.java", "zz.misc", "Misc")
+    cls("app/src/test/java/zz/shop/ord/api/OrdApiTest.java", "zz.shop.ord.api", "OrdApiTest")
+    pre = "app/src/main/java/zz/"
+    return {"folders": {pre + "shop/ord", pre + "shop/pay", pre + "shop/dlv", pre + "shop/cst",
+                        "adm/src/main/java/zz/shop/adm", pre + "misc"},
+            "groups": [{pre + "shop/ord", pre + "shop/pay", pre + "shop/dlv"},
+                       {pre + "shop/cst", "adm/src/main/java/zz/shop/adm"}],
+            "none": {pre + "misc"}}
+
+
+def verify_folders(out, ans):
+    import duckdb
+    con = duckdb.connect(os.path.join(out, "pattern", "pattern.duckdb"), read_only=True)
+    rows = con.execute("select folder, folder_pattern from sp_folders").fetchall()
+    con.close()
+    got = dict(rows)
+    by = defaultdict(set)
+    for f, p in rows:
+        if p:
+            by[p].add(f)
+    R = {"SP-F1": set(got) == ans["folders"],
+         "SP-F2": sorted(map(sorted, by.values())) == sorted(map(sorted, ans["groups"])),
+         "SP-F3": all(got.get(f, "x") is None for f in ans["none"])}
+    R["_F"] = {"folders": sorted(got), "groups": sorted(map(sorted, by.values()))}
+    return R
+
+
 def selftest(cfg, workdir=None, keep=False, quiet=True, seed=None):
     from ..pipeline import run as fnd_run
     from .inject import generate
@@ -159,6 +209,24 @@ def selftest(cfg, workdir=None, keep=False, quiet=True, seed=None):
     fnd_run(corpus, out, cfg["fnd"], jobs=1, quiet=quiet)
     sp_run(out, cfg, quiet=quiet)
     res = verify(out, manifest)
+    # 업무 폴더 점검(따로 만든 작은 소스)
+    fc, fo = os.path.join(tmp, "corpus_folders"), os.path.join(tmp, "out_folders")
+    shutil.rmtree(fc, ignore_errors=True)
+    shutil.rmtree(fo, ignore_errors=True)
+    ans = _gen_folders(fc)
+    fnd_run(fc, fo, cfg["fnd"], jobs=1, quiet=quiet)
+    sp_run(fo, cfg, quiet=quiet)
+    FR = verify_folders(fo, ans)
+    res.update({k: v for k, v in FR.items()})
+    res["pass"] = res["pass"] and FR["SP-F1"] and FR["SP-F2"] and FR["SP-F3"]
+    with open(res["report"], "a", encoding="utf-8") as fh:
+        fh.write("\n## 업무 폴더(합성)\n\n| 지표 | 뜻 | 값 |\n|---|---|---|\n")
+        for k, nm in (("SP-F1", "업무 폴더를 정답대로 찾음(역할 폴더 건너뜀, 모듈 반복 경로·테스트 폴더 제외)"),
+                      ("SP-F2", "배치가 같은 폴더끼리 같은 틀(더 가진 폴더 포함)"), ("SP-F3", "하위 폴더 없는 폴더는 틀 없음")):
+            fh.write("| %s | %s | %s |\n" % (k, nm, "PASS" if FR[k] else "FAIL"))
+        if not all(FR[k] for k in ("SP-F1", "SP-F2", "SP-F3")):
+            fh.write("\n상세: %s\n" % (FR["_F"],))
+        fh.write("\n종합(업무 폴더 포함): **%s**\n" % ("PASS" if res["pass"] else "FAIL"))
     res["workdir"] = tmp
     if not keep and workdir is None:
         rep = open(res["report"], encoding="utf-8").read()

@@ -117,6 +117,23 @@ def write_all(pdir, T, pats, cov, cst, sc, pcfg, units, root, hashes):
            [[rs] + [cnt[(rs, sz)] for sz in sizes] + [sum(cnt[(rs, sz)] for sz in sizes)] for rs in _reasons(pcfg)]))
     a("")
 
+    fo = cov.get("folders") or {}
+    if T.get("sp_folders"):
+        a("## 0b. 업무 폴더 단위\n")
+        a("- 업무 폴더: 여러 폴더 아래 되풀이되는 하위 폴더 이름(역할 폴더: %s)을 건너뛰고 올라가 처음 만나는 폴더."
+          % (", ".join(fo.get("role_dir_names") or []) or "없음 → 파일 폴더 그대로"))
+        a("- 폴더 틀: 하위 폴더·정의 파일 확장자 배치가 비슷한(가장 흔한 배치와 겹침 비율 %.2f 이상) 업무 폴더 묶음. 역할·호출은 틀 안의 공통/일부로 보임."
+          % pcfg.get("folder_similar", 0.7))
+        a("- 업무 폴더 %d개, 폴더 틀 %d개, 틀에 든 폴더 %d개\n" % (fo.get("folders", 0), fo.get("patterns", 0), fo.get("in_pattern", 0)))
+        if T["sp_folder_patterns"]:
+            a(_tbl(["폴더 틀", "폴더", "배치 완전 같음", "클래스", "비교 단위", "공통", "일부(가진 폴더 수)", "예"],
+                   [(r[0], r[1], r[2], r[3], r[4], r[5].replace("|", "/"), r[6].replace("|", "/"), r[8]) for r in T["sp_folder_patterns"][:30]]))
+        a("\n업무 폴더 목록(상위 50, 전체: `csv/sp_folders.csv`)\n")
+        rows = sorted(T["sp_folders"], key=lambda r: (-r[5], r[0]))[:50]
+        a(_tbl(["업무 폴더", "폴더 틀", "자바", "기타 파일", "클래스", "비교 단위", "패턴에 든 단위", "하위 폴더", "역할", "정의 파일", "다른 폴더 호출"],
+               [(r[0], r[1] or "-", r[3], r[4], r[5], r[6], r[7], r[9], r[10], r[11], r[13]) for r in rows]))
+        a("")
+
     a("## 1. 지표\n")
     a(_tbl(["ID", "내용", "값", "기준", "판정"], T["sp_metrics"]))
 

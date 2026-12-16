@@ -1,6 +1,6 @@
 """SQL 찾기·해석(외부 라이브러리 없이).
 
-- 후보: 앞뒤 공백을 뺀 글이 SELECT/INSERT/UPDATE/DELETE/MERGE/WITH 로 시작하는 것.
+- 후보: 앞뒤 공백과 앞에 붙은 주석(/* */, --)을 뺀 글이 SELECT/INSERT/UPDATE/DELETE/MERGE/WITH 로 시작하는 것.
 - 확정: 문장 뼈대가 맞는 것만 SQL로 본다(SELECT … FROM, INSERT INTO, UPDATE x SET, DELETE [FROM] x, MERGE INTO).
   SELECT 1 처럼 FROM 없는 SELECT도 SQL로 보지만 테이블은 없다.
 - 값 자리(#{..}, ${..}, ?, :name, 코드 변수 자리)는 해석 전에 임시 값으로 바꾼다.
@@ -11,7 +11,9 @@
 import re
 
 VAR = "⁣V⁣"  # 코드에서 변수가 들어가는 자리(자바 문자열 결합)
-_START = re.compile(r"^[\s(]*(SELECT|INSERT|UPDATE|DELETE|MERGE|WITH)\b", re.I)
+_START = re.compile(r"^(?:\s|\(|/\*.*?\*/|--[^\n]*(?:\n|$))*(SELECT|INSERT|UPDATE|DELETE|MERGE|WITH)\b", re.I | re.S)
+_LC = re.compile(r"'(?:[^']|'')*'|--[^\n]*")
+_ANY = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE|MERGE|WITH)\b", re.I)
 _PH = re.compile(r"#\{[^}]*\}|\$\{[^}]*\}|\?|(?<![:\w]):[A-Za-z_]\w*|" + VAR)
 _TOK = re.compile(r"""
     (?P<hint>/\*\+.*?\*/) |
@@ -78,9 +80,16 @@ def looks_like(text):
     return bool(text) and bool(_START.match(text))
 
 
+def from_first_keyword(text, within=300):
+    """앞부분(within 글자 안)에 SQL 시작 단어가 있으면 거기부터 자른 글. 구조 근거가 있을 때만 쓴다."""
+    m = _ANY.search(text[:within])
+    return text[m.start():] if m else None
+
+
 def normalize(text):
     """값 자리를 임시 값으로, 공백을 하나로."""
     t = _PH.sub(" 0 ", text)
+    t = _LC.sub(lambda m: m.group(0) if m.group(0).startswith("'") else " ", t)  # 줄 주석은 줄을 합치기 전에 뺀다(합치면 뒤 문장까지 주석이 됨)
     return re.sub(r"\s+", " ", t).strip()
 
 

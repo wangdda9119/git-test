@@ -507,6 +507,45 @@ def _norm_file(v):
     return v
 
 
+WHERE_MAX = 200  # 같은 값이 나오는 XML 위치를 이만큼까지 모아 두고, 연결할 때 가까운 곳을 고른다
+LINK_MAX = 5
+
+
+def _base(path):
+    b = path.replace("\\", "/").rsplit("/", 1)[-1]
+    return b.rsplit(".", 1)[0] if "." in b else b
+
+
+def _dir(path):
+    return path.replace("\\", "/").rsplit("/", 1)[0] if "/" in path else ""
+
+
+def _common_dir(a, b):
+    pa, pb = _dir(a).split("/"), _dir(b).split("/")
+    n = 0
+    for x, y in zip(pa, pb):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def nearest(locs, java_path, names):
+    """같은 값이 여러 XML 위치에 있을 때: ① 파일 이름이 호출한 클래스 이름과 같은 곳
+    ② 없으면 자바 파일과 폴더 경로가 가장 많이 겹치는 곳(다른 곳보다 깊게 겹칠 때만). 반환 (위치들, 방법)."""
+    if len(locs) <= 1:
+        return locs, None
+    same = [l for l in locs if l[0] and _base(l[0]) in names]
+    if same:
+        return same[:LINK_MAX], "같은 이름 파일"
+    sc = [(_common_dir(l[0], java_path), l) for l in locs]
+    best = max(c for c, _ in sc)
+    top = [l for c, l in sc if c == best]
+    if best > 0 and len(top) < len(locs):
+        return top[:LINK_MAX], "가까운 폴더"
+    return locs[:LINK_MAX], None
+
+
 def build_targets(xfacts, allfiles):
     """대상 집합: XML (태그@속성), XML 복합(루트속성값.요소id/name), 파일 경로 접미."""
     targets = defaultdict(set)
@@ -516,17 +555,18 @@ def build_targets(xfacts, allfiles):
             continue
         root_vals = [(k, v) for k, v in (x.get("root_attrs") or {}).items()
                      if " " not in v and "/" not in v and ":" not in v and not k.startswith("xmlns")]
-        for line, tag, attr, val in x["nodes"]:
+        for nd in x["nodes"]:
+            line, tag, attr, val = nd[:4]
             key = "xml:%s@%s" % (tag, attr)
             targets[key].add(val)
-            if len(where[(key, val)]) < 5:
+            if len(where[(key, val)]) < WHERE_MAX:
                 where[(key, val)].append((x["path"], line, tag, attr))
             if attr != "#text" and root_vals:
                 for rk, rv in root_vals:
                     ck = "xml:%s@%s+%s@%s" % (x["root"], rk, tag, attr)
                     cv = rv + "." + val
                     targets[ck].add(cv)
-                    if len(where[(ck, cv)]) < 5:
+                    if len(where[(ck, cv)]) < WHERE_MAX:
                         where[(ck, cv)].append((x["path"], line, tag, attr))
     for rel in allfiles:
         nf = _norm_file(rel)
@@ -539,13 +579,20 @@ def build_targets(xfacts, allfiles):
     return targets, where
 
 
-def value_links(idx, xfacts, allfiles, cfg):
+def value_links(idx, xfacts, allfiles, cfg, pairs=()):
     targets, where = build_targets(xfacts, allfiles)
     # Java 문맥: (수신타입|?, 메서드, 인자위치)
     ctx_vals = defaultdict(set)
     ctx_calls = defaultdict(list)
+    uinfo = {}
     for t in idx.all_types:
+        names = {t["simple"]}
+        o = t
+        while o.get("outer_fqn") and o["outer_fqn"] in idx.types:
+            o = idx.types[o["outer_fqn"]]
+            names.add(o["simple"])
         for m in t["methods"]:
+            uinfo[m["unit_key"]] = (t["path"], names)
             for ev in m["calls"]:
                 if ev["kind"] not in ("call", "new"):
                     continue
@@ -603,10 +650,67 @@ def value_links(idx, xfacts, allfiles, cfg):
                 key = v if best_k != "file:path" else _norm_file(v)
                 if not ok(v) or key not in targets[best_k]:
                     continue
-                for (p, l, tg, at) in where.get((best_k, key), [("", 0, "", "")]):
+                locs = where.get((best_k, key), [("", 0, "", "")])
+                jp, nm = uinfo.get(uk, ("", set()))
+                locs, _how = nearest(locs, jp, nm)
+                for (p, l, tg, at) in locs:
                     links.append((uk, seq, line, c, v, via, best_k, p, l, tg, at))
+    # 같은 이름 짝 근거: 호출한 클래스와 이름이 같은 XML 파일 안에 그 값이 속성값으로 있으면 잇는다
+    # (같은 값을 여러 클래스가 되풀이해 써서 위 통계 규칙에 안 걸리는 경우. 근거가 파일 짝이라 값 종류 수와 상관없다).
+    pf = defaultdict(set)
+    for fqn, path, _e, _h in pairs:
+        pf[fqn].add(path)
+    if pf:
+        xi = defaultdict(list)
+        want = {p for ps in pf.values() for p in ps}
+        for x in xfacts:
+            if x["path"] in want and x.get("ok"):
+                for nd in x["nodes"]:
+                    if nd[2] != "#text":
+                        xi[(x["path"], nd[3])].append((nd[0], nd[1], nd[2]))
+        done = {(l[0], l[1]) for l in links}
+        top = {}
+        for t in idx.all_types:
+            o = t
+            while o.get("outer_fqn") and o["outer_fqn"] in idx.types:
+                o = idx.types[o["outer_fqn"]]
+            for m in t["methods"]:
+                top[m["unit_key"]] = o["fqn"]
+        for c in sorted(ctx_calls):
+            for uk, seq, line, v, via in ctx_calls[c]:
+                if (uk, seq) in done or len(v) < cfg["min_value_len"] or v.strip().lower() in BOOLISH:
+                    continue
+                for path in sorted(pf.get(top.get(uk), ())):
+                    for (l, tg, at) in xi.get((path, v), ())[:LINK_MAX]:
+                        links.append((uk, seq, line, c, v, via, "pair:%s@%s" % (tg, at), path, l, tg, at))
     links.sort()
     return rules, links
+
+
+def file_pairs(idx, allfiles, min_len=3):
+    """같은 이름 짝: 최상위 클래스 이름과 확장자를 뺀 파일 이름이 같은 자바 외 파일(정의·설정·스크립트 등).
+    같은 이름 클래스가 여럿이면 폴더 경로가 가장 많이 겹치는 하나(동점이면 잇지 않음)."""
+    by_simple = defaultdict(list)
+    for f, t in idx.types.items():
+        if named(t) and not t.get("outer_fqn") and not t.get("dup"):
+            by_simple[t["simple"]].append(t)
+    out = []
+    for rel in allfiles:
+        if rel.lower().endswith(".java"):
+            continue
+        b = _base(rel)
+        cands = by_simple.get(b)
+        if not cands or len(b) < min_len:
+            continue
+        ext = rel.rsplit(".", 1)[-1].lower() if "." in rel.rsplit("/", 1)[-1] else ""
+        if len(cands) == 1:
+            out.append((cands[0]["fqn"], rel, ext, "같은 이름"))
+            continue
+        sc = sorted(((_common_dir(rel, t["path"]), t["fqn"]) for t in cands), reverse=True)
+        if sc[0][0] > sc[1][0]:
+            out.append((sc[0][1], rel, ext, "같은 이름(가까운 폴더)"))
+    out.sort()
+    return out
 
 
 def class_xml_links(idx, xfacts):
@@ -619,7 +723,8 @@ def class_xml_links(idx, xfacts):
     for x in xfacts:
         if not x["ok"]:
             continue
-        for line, tag, attr, val in x["nodes"]:
+        for nd in x["nodes"]:
+            line, tag, attr, val = nd[:4]
             v = val.strip()
             v2 = v.replace("$", ".")
             hit, how = None, None

@@ -7,8 +7,8 @@ import copy
 
 import yaml
 
-TOOL_VERSION = "0.6.2"
-SCHEMA_VERSION = "fnd-1.1"
+TOOL_VERSION = "0.7.0"
+SCHEMA_VERSION = "fnd-1.2"
 
 FND = {
     # 수집(자바 빌드 표준 관례: src/test, *Test.java)
@@ -18,6 +18,10 @@ FND = {
     "test_file_globs": ["*Test.java", "*Tests.java", "*IT.java", "*TestCase.java"],
     "exclude_globs": [],
     "xml_exts": [".xml"],
+    "profiles": ["auto"],            # 프레임워크 프로필: auto(표지 점수로 고름) / none / 이름 목록
+    "profile_dirs": [],              # 도구 밖 프로필 폴더(팀이 추가한 *.yaml)
+    "xml_sniff": True,               # 확장자가 달라도 내용이 <?xml 로 시작하면 XML로 읽는다
+    "xml_sniff_max_bytes": 20000000,
     "fallback_encoding": "cp949",
     # 소속
     "jdk_prefixes": ["java.", "javax.", "jdk.", "sun.", "com.sun.", "org.w3c.dom.", "org.xml.sax.",
@@ -78,6 +82,9 @@ PATTERN = {
     "catalog_top": 200,
     "examples": 3,
     "seed": 20261205,
+    "folder_role_min_parents": 3,   # 업무 폴더: 이 수 이상의 서로 다른 부모 폴더 아래 되풀이되는 폴더 이름 = 역할 폴더
+    "folder_similar": 0.7,          # 업무 폴더 묶기: 하위 폴더·정의 파일 배치 겹침 비율(Jaccard) 이 값 이상이면 같은 틀
+    "folder_min_members": 2,        # 폴더 틀이 되는 최소 업무 폴더 수
 }
 
 BEHAVIOR = {

@@ -13,7 +13,7 @@ from collections import Counter, defaultdict
 from .. import config as C
 from ..scan import decode
 from ..tables import write_tables
-from . import libs, sqlx
+from . import libs, resources as RS, sqlx
 from .javascan import scan as jscan
 
 V, I, D, B = "VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN"
@@ -45,6 +45,7 @@ SCHEMA = {
     "asset_metrics": [("id", V), ("name", V), ("value", V), ("target", V), ("verdict", V)],
     "asset_run_info": [("key", V), ("value", V)],
 }
+SCHEMA.update(RS.SCHEMA)
 NO_HASH = {"asset_metrics", "asset_run_info"}
 
 # 외부 연동: 자바 표준(JDK) 클래스 이름 앞부분 → 분류
@@ -119,7 +120,12 @@ def load_fnd(out):
         raise SystemExit("기본 단계 결과가 없습니다: %s  (먼저 'jexpat fnd run 소스폴더 -o %s')" % (dbp, out))
     con = duckdb.connect(dbp, read_only=True)
     F = {}
-    F["root"] = dict(con.execute("select key, value from run_info").fetchall()).get("root")
+    ri = dict(con.execute("select key, value from run_info").fetchall())
+    F["root"] = ri.get("root")
+    try:
+        F["fnd_cfg"] = json.loads(ri.get("config") or "{}")
+    except ValueError:
+        F["fnd_cfg"] = {}
     F["java"] = [r[0] for r in con.execute("select path from files where kind='java' order by path").fetchall()]
     F["xml"] = [r[0] for r in con.execute("select path from files where kind='xml' order by path").fetchall()]
     F["generated"] = {r[0] for r in con.execute("select path from files where generated").fetchall()}
@@ -138,68 +144,172 @@ def load_fnd(out):
                               "coalesce(attr, '') from value_links where xml_path is not null "
                               "order by 1, 2, 3, 4, 5, 6").fetchall()
     F["cxlinks"] = con.execute("select distinct type_fqn, xml_path from class_xml_links order by 1, 2").fetchall()
+    try:
+        F["pairs"] = con.execute("select distinct p.type_fqn, p.path from file_pairs p join files f on f.path = p.path "
+                                 "and f.kind = 'xml' order by 1, 2").fetchall()
+    except Exception:
+        F["pairs"] = []
     F["xml_nodes"] = con.execute("select path, line, tag, attr, value from xml_nodes order by path, line").fetchall()
+    try:  # 0.7.0부터
+        F["pairs_all"] = con.execute("select type_fqn, path from file_pairs order by 1, 2").fetchall()
+        F["xml_kinds"] = con.execute("select kind, files, partial_files, common_paths, example from xml_kinds").fetchall()
+    except Exception:
+        F["pairs_all"], F["xml_kinds"] = [], []
+    sv = set()
+    for uk, sa in con.execute("select unit_key, str_args from calls where str_args <> ''").fetchall():
+        try:
+            for it in json.loads(sa):
+                if len(it) > 1 and isinstance(it[1], str):
+                    sv.add((uk, it[1]))
+        except ValueError:
+            pass
+    F["str_vals"] = sorted(sv)
     con.close()
     return F
 
 
 # ---------------------------------------------------------------- SQL
-def _xml_sql(root, xml_paths, log):
-    """XML 안의 SQL. 반환 ([(path, line, owner, text, has_children, attr_values, xpath)], {path: 요소 목록})."""
-    from lxml import etree
-    out = []
-    nodes = {}
+def _blank(t):
+    return not (t or "").strip()
+
+
+def _direct_text(el):
+    """요소에 직접 적힌 글(자기 text + 자식 뒤 tail). 자식 요소 안의 글은 뺀다."""
+    return (el.text or "") + "".join((c.tail or "") for c in el)
+
+
+def _includes_like(el):
+    """글도 자식 요소도 없이 속성만 있는 요소(다른 곳의 SQL 조각을 끼워 넣는 표시일 수 있음)."""
+    return isinstance(el.tag, str) and _blank(el.text) and not any(isinstance(c.tag, str) for c in el) and len(el.attrib) > 0
+
+
+class _XmlSql:
+    """XML 안의 SQL 찾기(특정 태그 이름은 보지 않는다).
+    - 요소에 직접 적힌 글이 있고, 자식 글까지 이은 전체가 SQL이면 그 요소를 SQL 하나로 본다(맨 앞 주석·맨 앞 자식 요소 허용).
+    - SQL 요소 안에 따로 완결된 SQL 요소(예: 키 생성용 조회)가 있으면 따로 센다(부모 글에서 뺀다).
+    - 글 없이 속성만 있는 요소의 속성값이, 같은 파일(없으면 다른 파일)에서 하나뿐인 요소의 속성값과 같으면
+      그 요소의 글을 끼워 넣는다('조각 끼워 넣기'. 다른 파일은 '루트 속성값.값' 형태도 본다). 깊이 5까지.
+    - 같은 부모 아래 같은 태그 형제가 3개 이상 SQL이고 80% 이상이면, 나머지 형제도 앞부분 300자 안의 SQL 시작 단어부터 다시 본다."""
+
+    def __init__(self, roots):
+        self.roots = roots  # {rel: root}
+        self.by_val = defaultdict(list)  # 값 → [(rel, el)]
+        self.root_vals = {}
+        for rel, r in roots.items():
+            self.root_vals[rel] = {v for v in r.attrib.values() if v}
+            for el in r.iter():
+                if not isinstance(el.tag, str) or _includes_like(el):
+                    continue
+                for v in el.attrib.values():
+                    if v and " " not in v:
+                        self.by_val[v].append((rel, el))
+        self.used_frag = 0
+
+    def fragment(self, rel, el):
+        for v in el.attrib.values():
+            c = [e for r2, e in self.by_val.get(v, ()) if r2 == rel and e is not el]
+            if len(c) == 1:
+                return rel, c[0]
+            if not c and "." in v:
+                ns, idv = v.rsplit(".", 1)
+                c = [(r2, e) for r2, e in self.by_val.get(idv, ()) if ns in self.root_vals.get(r2, ())]
+                if len(c) == 1:
+                    return c[0]
+            if not c:
+                c = self.by_val.get(v, [])
+                if len(c) == 1:
+                    return c[0]
+        return None
+
+    def own_sql(self, rel, el):
+        return sqlx.looks_like((el.text or "").strip()) and sqlx.parse(self.full(rel, el).strip()) is not None
+
+    def full(self, rel, el, depth=0, seen=None):
+        seen = seen or set()
+        parts = [el.text or ""]
+        for c in el:
+            if isinstance(c.tag, str):
+                if depth < 5 and self.own_sql(rel, c):
+                    pass  # 따로 완결된 SQL 요소: 부모 글에서 뺀다(따로 센다)
+                elif _includes_like(c) and depth < 5:
+                    f = self.fragment(rel, c)
+                    if f is not None and id(f[1]) not in seen:
+                        self.used_frag += 1
+                        parts.append(" " + self.full(f[0], f[1], depth + 1, seen | {id(f[1])}) + " ")
+                else:
+                    parts.append(self.full(rel, c, depth + 1, seen))
+            parts.append(c.tail or "")
+        return "".join(parts)
+
+
+def _xml_sql(root, xml_paths, log, fallback="cp949"):
+    """XML 안의 SQL. 반환 ([(path, line, owner, text, has_children, attr_values, xpath)], {path: 요소 목록}, 통계)."""
+    from ..xml_facts import parse as xparse
+    roots = {}
     for rel in xml_paths:
-        p = os.path.join(root, rel)
         try:
-            with open(p, "rb") as fh:
+            with open(os.path.join(root, rel), "rb") as fh:
                 data = fh.read()
         except OSError:
             continue
-        if not re.search(rb"(?i)\b(select|insert|update|delete|merge)\b", data):
-            continue
-        prs = etree.XMLParser(recover=True, no_network=True, resolve_entities=False, huge_tree=True,
-                              remove_comments=True, remove_pis=True)
-        try:
-            r = etree.fromstring(data, prs)
-        except Exception:
-            try:
-                text, _ = decode(data)
-                r = etree.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", text, count=1).encode("utf-8"), prs)
-            except Exception:
-                r = None
-        if r is None:
-            continue
-        skip = set()
+        r, _ = xparse(data, fallback)
+        if r is not None:
+            roots[rel] = r
+    X = _XmlSql(roots)
+    out, nodes = [], {}
+    st = Counter()
+    for rel in sorted(roots):
+        r = roots[rel]
         tree = r.getroottree()
-        found_here = []
+        acc = []
+        accepted = set()
+
+        def take(el, text, how):
+            accepted.add(el)
+            tag = el.tag.split("}", 1)[-1]
+            attrs = " ".join('%s="%s"' % (k.split("}", 1)[-1], v) for k, v in sorted(el.attrib.items()))
+            kids = any(isinstance(c.tag, str) and not _includes_like(c) for c in el)
+            acc.append((rel, el.sourceline or 0, ("<%s %s>" % (tag, attrs)).replace(" >", ">"), text.strip(),
+                        kids, {v for v in el.attrib.values()}, _xpath(tree, el)))
+            st[how] += 1
+
         for el in r.iter():
             if not isinstance(el.tag, str):
                 continue
-            if any(a in skip for a in el.iterancestors()):
+            inside = any(a in accepted for a in el.iterancestors())
+            if inside and not X.own_sql(rel, el):
                 continue
-            own = el.text or ""
-            if not sqlx.looks_like(own.strip()):
+            if _blank(_direct_text(el)):
                 continue
-            full = "".join(t for t in el.itertext())
+            full = X.full(rel, el)
             if sqlx.parse(full.strip()) is None:
                 continue
-            skip.add(el)
-            tag = el.tag.split("}", 1)[-1]
-            attrs = " ".join('%s="%s"' % (k.split("}", 1)[-1], v) for k, v in sorted(el.attrib.items()))
-            kids = any(isinstance(c.tag, str) for c in el)
-            found_here.append((rel, el.sourceline or 0, ("<%s %s>" % (tag, attrs)).replace(" >", ">"), full.strip(),
-                               kids, {v for v in el.attrib.values()}, _xpath(tree, el)))
-        if found_here:
-            out += found_here
-            # 이 파일의 요소 위치(값 연결이 SQL 요소 밖의 이웃 요소를 가리킬 때 쓰려고)
+            take(el, full, "중첩 문장" if inside else "기본")
+        # 같은 부모·같은 태그 형제의 대부분이 SQL이면 나머지도 다시 본다
+        groups = defaultdict(list)
+        for el in r.iter():
+            if isinstance(el.tag, str) and el.getparent() is not None:
+                groups[(el.getparent(), el.tag)].append(el)
+        for (_par, _tg), els in groups.items():
+            n_ok = sum(1 for e in els if e in accepted)
+            if n_ok < 3 or n_ok == len(els) or n_ok / len(els) < 0.8:
+                continue
+            for e in els:
+                if e in accepted or _blank(_direct_text(e)):
+                    continue
+                t = sqlx.from_first_keyword(X.full(rel, e).strip())
+                if t and sqlx.parse(t) is not None:
+                    take(e, t, "형제 구조")
+        if acc:
+            out += acc
             els = []
             for el in r.iter():
                 if isinstance(el.tag, str):
                     els.append((el.sourceline or 0, _xpath(tree, el), el.tag.split("}", 1)[-1],
                                 frozenset(k.split("}", 1)[-1] for k in el.attrib)))
             nodes[rel] = els
-    return out, nodes
+    st["조각 끼워 넣기"] = X.used_frag
+    return out, nodes, st
 
 
 def _xpath(tree, el):
@@ -434,7 +544,9 @@ def run(out, cfg, quiet=False):
                 owner = uk or trng.find(rel, line)
                 sqls.append({"src": "JAVA", "path": rel, "line": line, "unit": uk, "owner": owner, "text": s,
                              "parse": p, "dyn": sqlx.dynamic_marks(s, java_concat=var), "units": set(), "how": []})
-    xs, xnodes = _xml_sql(root, F["xml"], log)
+    xs, xnodes, xst = _xml_sql(root, F["xml"], log, cfg["fnd"]["fallback_encoding"])
+    if xst:
+        log("  XML 안 SQL 찾은 방법: " + ", ".join("%s %d" % kv for kv in sorted(xst.items()) if kv[1]))
     for rel, line, owner, text, kids, avals, xp in xs:
         p = sqlx.parse(text)
         sqls.append({"src": "XML", "path": rel, "line": line, "unit": None, "owner": owner, "text": text,
@@ -524,6 +636,25 @@ def run(out, cfg, quiet=False):
                 if methods[uk]["name"] in s["avals"] and uk not in s["units"]:
                     s["units"].add(uk)
                     s["how"].append("클래스-XML 이름")
+    #  (4b) 같은 이름 짝(클래스 ↔ 이름이 같은 XML 파일) 안에서 속성값 = 메서드 이름
+    for t, xp in F.get("pairs", ()):
+        for s in by_xml.get(xp, ()):
+            for uk in meth_by_type.get(t, ()):
+                if methods[uk]["name"] in s["avals"] and uk not in s["units"]:
+                    s["units"].add(uk)
+                    s["how"].append("같은 이름 파일")
+    #  (5) 다른 SQL 요소 안에 든 SQL(예: 키 만들기용 조회)은 바깥 SQL을 부르는 메서드를 함께 쓴다
+    for xp, lst in by_xml.items():
+        for s in lst:
+            if s["units"] or not s.get("xpath"):
+                continue
+            outer = [o for o in lst if o is not s and o.get("xpath") and len(o["xpath"]) < len(s["xpath"])
+                     and tuple(s["xpath"][:len(o["xpath"])]) == tuple(o["xpath"])]
+            for o in outer:
+                for uk in sorted(o["units"]):
+                    if uk not in s["units"]:
+                        s["units"].add(uk)
+                        s["how"].append("바깥 SQL 안")
     unit_sql = defaultdict(list)
     for s in sqls:
         for uk in s["units"]:
@@ -826,6 +957,12 @@ def run(out, cfg, quiet=False):
                                                   len(T["asset_terms"])))
 
     # ---------------- 지표·저장
+    from .. import profile as PF
+    profs = PF.selected(out, cfg)
+    log("[asset +] 프레임워크 정의 파일(프로필: %s)" % (", ".join(pr["name"] for pr in profs) or "없음"))
+    T.update(RS.analyze(root, F, F.get("fnd_cfg") or cfg["fnd"], profs, fallback))
+    for r in T["asset_resource_summary"]:
+        log("  %s(%s) 파일 %d, 항목 %d, 자바와 이어진 파일 %d" % (r[1], r[0], r[3], r[4], r[6]))
     nunits = sum(1 for m in methods.values() if m["unit"])
     sql_units = {uk for s in sqls for uk in s["units"]}
     dyn_sub = sum(1 for s in sqls if any(d.startswith("문자열 치환") for d in s["dyn"]))
@@ -857,6 +994,13 @@ def run(out, cfg, quiet=False):
                       sum(1 for r in T["asset_external"] if r[1] != "자바 표준 API")), "", "INFO"),
         ("AS-6", "주석과 짝지은 식별자 / 추정 낱말", "%d / %d" % (len(T["asset_id_comments"]), len(T["asset_terms"])), "",
          "INFO"),
+        ("AS-8", "프레임워크 프로필 / 정의 파일 종류", "%s / %d" % (", ".join(pr["name"] for pr in profs) or "없음",
+                                                          len(T["asset_resource_summary"])), "", "INFO"),
+    ] + [("AS-8:" + r[0], "%s(%s) 파일 / 항목 / 자바와 이어진 파일%s" % (r[1], r[0], " / 이어지지 않은 항목 / 항목 없는 메서드"
+                                                               if r[7] is not None else ""),
+          "%d / %d / %d" % (r[3], r[4], r[6]) + ((" / %d" % r[7]) + (" / %d" % r[8] if r[8] is not None else "")
+                                                   if r[7] is not None else ""), "", "INFO")
+         for r in T["asset_resource_summary"]] + [
         ("AS-7", "처리 시간", "%.1fs" % (time.time() - t0), "", "INFO"),
     ]
     T["asset_metrics"] = M
@@ -919,6 +1063,14 @@ def write_report(adir, T, M):
     L.append("\n## 5b. 주소·경로 문자열\n")
     L += _md([r for r in T["asset_external"] if r[1] != "자바 표준 API"], ["분류", "어디서", "값", "파일", "줄", "메서드",
                                                                      "클래스"])
+    L.append("\n## 7. 프레임워크 정의 파일(프로필이 정한 종류)\n")
+    L += _md([(r[1], r[0], r[2], r[3], r[4], r[5], r[6], r[7], r[8]) for r in T["asset_resource_summary"]],
+             ["이름", "종류", "프로필", "파일", "항목", "필드", "자바와 이어진 파일", "이어지지 않은 항목", "항목 없는 메서드"])
+    L.append("\n### 7b. 정의 파일 목록\n")
+    L += _md([(r[0], r[2], r[3], r[4], r[5], short_unit(r[6]) if r[6] else "", r[7], r[8]) for r in T["asset_resource_files"]],
+             ["종류", "파일", "항목", "필드", "속성", "클래스", "잇는 방법", "메서드 수"], 40)
+    L.append("\n### 7c. XML 종류(루트 태그별)\n")
+    L += _md(T["asset_xml_kinds"], ["루트", "파일", "부분 읽음", "자주 나오는 요소 경로", "예"], 30)
     L.append("\n## 6. 추정 낱말(약어 사전 초안)\n")
     L += _md(sorted(T["asset_terms"], key=lambda r: (-r[2], r[0])), ["조각", "한글", "근거 주석 수", "식별자 수", "비율", "예"], 50)
     with open(os.path.join(adir, "report.md"), "w", encoding="utf-8") as fh:

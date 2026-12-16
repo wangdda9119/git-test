@@ -1,0 +1,24 @@
+# 프로필 템플릿. 파일 이름을 <이름>.yaml 로 바꿔 jexpat/profiles/ 또는 설정 fnd.profile_dirs 폴더에 둔다.
+# 원칙: 프레임워크의 공개된 규약(확장자·패키지·폴더 관례)만 적는다. 특정 프로젝트 데이터에 맞춘 값은 넣지 않는다.
+name: myfw                 # 짧은 영문 이름(설정 fnd.profiles 에 쓰는 이름)
+title: My Framework
+detect:                    # 표지 점수: 확장자 하나마다 1점, import 접두어 하나마다 1점
+  file_exts: [.abc]
+  imports: [com.vendor.fw.]
+  min_score: 2
+fnd:                       # 기본 단계 설정에 더할 값(목록은 뒤에 붙음)
+  exclude_globs: []
+  xml_exts: [.abc]
+class_roles:               # 클래스 이름 접두어 → 역할 이름(없어도 됨. 없으면 이름 끝 단어로 본 역할)
+  XX: XX
+resources:                 # 추가 분석에서 읽을 정의 파일
+  - kind: ABC              # 종류 이름(표에 그대로 씀)
+    title: 정의 파일
+    exts: [.abc]
+    format: xml            # xml | text
+    items: {tags: [entry], key: id}         # 항목 요소와 이름 속성(없으면 파일 하나가 항목 하나)
+    fields: {tags: [field], key: id, sections: [input, output], groups: [group], flags: [cryptoType]}
+    props: [name]          # 루트 바로 아래 요소 글을 속성처럼 뽑음
+    header: {}             # format: text 일 때 {이름: 정규식} (첫 묶음을 값으로)
+    link: [same_name]      # same_name: 이름이 같은 클래스와 잇기 / literal: 자바 문자열에 파일 이름이 나오면 잇기
+    item_link: method      # 항목 이름 = 이어진 클래스의 메서드 이름이면 그 메서드와 잇기

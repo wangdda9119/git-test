@@ -1,4 +1,4 @@
-# jexpat 0.6.2 — Java 소스 AS-IS 분석 도구
+# jexpat 0.7.0 — Java 소스 AS-IS 분석 도구
 
 Java 소스 폴더를 넣으면, 코드를 읽어 표와 보고서로 정리한다. 특정 프레임워크 지식은 도구 안에 없다.
 모든 판단은 "이 소스 안에서 무엇이 몇 번, 어디서, 함께 나오는가"라는 통계와 값 일치로만 한다.
@@ -130,7 +130,7 @@ jexpat link run -o out
 | `jexpat fnd score OUT` | 채운 표본으로 정확도 계산(FND-2/3/4) |
 | `jexpat fnd sensitivity OUT` | 기준값을 바꿔 결과가 얼마나 흔들리는지(FND-6) |
 | `jexpat pattern run [소스] -o OUT` | 구조 패턴 |
-| `jexpat pattern selftest` | 정답을 아는 가짜 코드로 패턴 찾기 정확도 확인(SP-1/2/3/7) |
+| `jexpat pattern selftest` | 정답을 아는 가짜 코드로 패턴 찾기 정확도 확인(SP-1/2/3/7, 업무 폴더 SP-F1~F3) |
 | `jexpat pattern detect 소스 --rules OUT/pattern/rules.json -o OUT2` | 만들어 둔 패턴 규칙을 다른 소스에 적용 |
 | `jexpat pattern inject 폴더 --answer 정답.json` | 가짜 코드와 정답표만 만들기 |
 | `jexpat pattern verify OUT --answer 정답.json` | 결과를 정답표와 대조 |
@@ -140,7 +140,7 @@ jexpat link run -o out
 | `jexpat link selftest` | 정답을 아는 가짜 코드로 연계 패턴 확인(LP-1~4, LP-6) |
 | `jexpat link sensitivity -o OUT` | 3단계 기준값을 바꿨을 때 결과가 흔들리는 정도 |
 | `jexpat asset run [소스] -o OUT` | 추가 분석(기본 단계 결과와 그때 소스 폴더가 있어야 함. 3단계는 같은 규칙으로 안에서 다시 계산) |
-| `jexpat asset selftest` | 정답을 아는 가짜 코드로 추가 분석 확인(AS-T1~T9) |
+| `jexpat asset selftest` | 정답을 아는 가짜 코드로 추가 분석 확인(AS-T1~T9, XML 읽기 AS-X1~X6, 프로필 AS-P1~P4) |
 | `jexpat behavior review-score 파일 [파일2]` / `jexpat link review-score 파일 [파일2]` | 채운 사람 검수표(BP-7 / LP-5) 점수와 두 사람 일치도 |
 | `jexpat bench fetch` / `jexpat bench run` | 공개 코드 4종 + 가짜 코드로 범용 테스트 |
 | `jexpat config init [경로]` | 기본 설정 파일 작성 |
@@ -158,6 +158,9 @@ jexpat link run -o out
 | 키 상자 | 첫 인자가 거의 항상 문자열인 메서드 중, 값을 꺼내는 쪽(반환값 사용)과 넣는 쪽(문장으로 호출, 인자 2개 이상)이 같은 타입에 있고 둘이 쓰는 키가 겹치면 '문자열 키로 값을 넣고 빼는 타입'으로 본다. 메서드 이름은 보지 않는다 |
 | Java↔XML 값 연결 | Java 호출에 넘긴 문자열 값이 XML 어느 위치 값과 80% 이상 일치하면 그 호출 자리를 "XML을 가리키는 자리"로 채택. XML 위치는 `태그@속성`, `루트속성값.요소속성값`(예: `namespace.id`), 파일 경로 |
 | 클래스↔XML | XML 값이 내부 클래스 전체 이름이거나, 짧은 이름이 소스 안에서 하나뿐이면 연결(속성 값과 태그 안 글자 모두) |
+| 같은 이름 파일(0.7.0) | 최상위 클래스와 확장자만 다른 파일(`Foo.java` ↔ `Foo.xsql`)을 짝으로 적는다(`file_pairs`). 후보가 여럿이면 가장 가까운 폴더. 값 연결에서 같은 값이 여러 XML에 있으면 같은 이름 파일 → 가까운 폴더 순으로 고른다. 통계 규칙에 안 걸린 문자열도 짝 파일 안 속성값과 같으면 잇는다 |
+| XML 읽기(0.7.0) | lxml 복구 모드. 선언 인코딩으로 안 읽히면 다른 인코딩으로 읽고 `files.note`에 적는다. 깨진 XML은 읽힌 데까지 쓰고 '부분 읽음'(오류 수·첫 오류 줄)으로 적는다. 외부 DTD·네트워크는 읽지 않는다. 확장자가 xml이 아니어도 `<?xml`로 시작하면 XML로 읽는다(`fnd.xml_sniff`). 요소 구조(`xml_elements`)와 최상위 태그별 XML 종류(`xml_kinds`)를 표로 남긴다 |
+| 프레임워크 프로필(0.7.0) | 아래 '5-4' 참고. 고른 프로필은 `run_info.profiles`에 근거와 함께 적는다 |
 
 ## 5. 1단계 구조 패턴(pattern)이 하는 일
 
@@ -168,6 +171,11 @@ jexpat link run -o out
 5. **ID**: 업무영역 2개 이상에 퍼지면 `SP-M-…`(공통형), 한 영역이면 `SP-S-…`. 뒤는 틀 글자에서 만든 고정 번호. 다시 돌렸을 때 구성원이 절반 이상 같으면 예전 ID를 이어 쓴다.
 6. **클래스 모양**: 클래스가 가진 메서드 패턴 조합이 같은 클래스 묶음(예: "조회 패턴 + 저장 패턴을 가진 클래스 37개").
 7. **규칙(rules.json)과 자체 확인**: 패턴마다 "필수 줄이 순서대로 다 있고 메서드 줄의 절반 이상을 차지"를 판별 규칙으로 저장하고, 같은 소스에 다시 적용해 구성원이 자기 패턴으로 걸리는지(≥ 95%), 다른 패턴으로 잘못 걸리는지(≤ 5%) 확인한다.
+8. **업무 폴더 단위(0.7.0)**: 메서드 대신 업무 폴더를 한 덩어리로 본다.
+   - 역할 폴더 이름 = 이름이 서로 다른 부모 폴더 3개(`pattern.folder_role_min_parents`) 이상 아래에 되풀이되는 폴더 이름(예: 업무마다 있는 biz·service·web·mapper). 역할 폴더 안 폴더(service/impl), 역할 폴더 옆 코드 폴더도 역할 쪽으로 본다. 다른 역할 폴더를 아래에 품는 이름(모듈마다 있는 src)은 뺀다. 테스트 폴더와 분석에서 뺀 파일은 쓰지 않는다.
+   - 파일 폴더에서 위로 올라가며 역할 폴더를 건너뛰고 처음 만나는 폴더 = 업무 폴더. 하위 폴더를 나누지 않는 소스는 패키지 폴더 그대로가 업무 폴더다.
+   - 폴더 틀 = 하위 폴더·정의 파일 확장자 배치가 비슷한(가장 흔한 배치와 겹침 비율 0.7 이상, `pattern.folder_similar`) 업무 폴더 2개 이상 묶음. 클래스 역할(프로필 접두어 우선)·역할 간 호출·같은 이름 파일은 틀 안에서 공통/일부(가진 폴더 수)로 보인다. 하위 폴더가 없는 폴더는 틀로 묶지 않는다.
+   - 표: `sp_folders`, `sp_folder_patterns`. report.md 0b절, report.html 1단계 화면 맨 위.
 
 도구는 계산한 사실만 적는다. 패턴에 이름을 지어 붙이거나 의미를 해석하지 않는다. 묶이지 않은 코드는 억지로 묶지 않고, 왜 안 묶였는지(계산 결과)와 함께 목록으로 남긴다.
 
@@ -257,6 +265,17 @@ jexpat link run -o out
 
 산출(`OUT/asset/`): `report.md`, `asset.duckdb`·`csv/`(asset_sql, asset_sql_units, asset_sql_tables, asset_table_usage, asset_crud, asset_vendor, lib_declared, lib_jars, lib_usage, asset_complexity, asset_unreached, asset_external, asset_external_owners, asset_id_comments, asset_terms, asset_metrics), `table_hashes.json`. 기존 결과 폴더에는 업데이트 후 `jexpat asset run -o 그 폴더`만 돌리면 된다(소스 폴더가 그때 자리에 있어야 함).
 
+## 5-4. 프레임워크 프로필(0.7.0)
+
+분석 코어는 모든 자바 소스에 같은 규칙을 쓰고, 프레임워크마다 다른 '알려진 규약'만 YAML 파일로 더한다. 프레임워크별 지식을 프로필 파일로 쌓아 가는 구조다.
+
+- 위치: 도구에 든 `jexpat/profiles/*.yaml` + 설정 `fnd.profile_dirs`에 적은 폴더의 `*.yaml`(팀이 추가). 쓰는 법은 `jexpat/profiles/TEMPLATE.yaml.txt`.
+- 고르기: 확장자 표지마다 1점, import 접두어 표지마다 1점, `min_score`(기본 2) 이상이면 적용. `fnd.profiles`: `["auto"]`(기본) / `["none"]` / `["이름"]`(강제).
+- 프로필이 더하는 것: fnd 설정(읽을 XML 확장자 등), 클래스 이름 접두어 → 역할(`class_roles`), 정의 파일 읽는 법(`resources`: 확장자, XML/텍스트, 항목 태그·키, 필드·구역·묶음·표지, 자바와 잇는 법).
+- 정의 파일 잇는 법: `same_name`(같은 이름 클래스), `literal`(자바 문자열에 파일 이름이 나옴). 항목은 `item_link: method`(항목 id = 같은 이름 클래스의 메서드 이름, 항목 없는 메서드도 셈) 또는 `literal`(항목 id가 그 클래스·안쪽 클래스 안 문자열로 나옴).
+- 결과: 추가 분석 `asset_resource_summary`·`asset_resource_files`·`asset_resource_items`, report.md 7절, report.html 추가 분석 8번 카드.
+- 들어 있는 프로필: `nexcore`(초안. .xsql·.uio·.xio·.fio·.sh, `nexcore.framework.` import). 프레임워크의 공개된 규약(확장자·패키지·폴더 관례)만 적고, 특정 프로젝트 이름·값은 넣지 않는다.
+
 ## 6. 정확도 확인
 
 - `jexpat pattern selftest`: 지어낸 이름(ext.lib.*)만 쓰는 가짜 프로젝트를 만들어, 패턴 6종 × 14개를 여러 업무영역에 심고 무작위 메서드 160개를 섞는다. 구성원마다 변형 1가지(이름·값만 다름 / 문장 1개 끼움 / 문장 1개 뺌 / 문장 1개 바꿈)를 준다. 정답표는 코드 폴더 밖에 두고(도구는 읽지 않음) 결과와 대조한다.
@@ -272,6 +291,9 @@ jexpat link run -o out
   - LP-6(0.4.1): 진입 메서드에 지어낸 `@Route`(클래스 경로 + 메서드 경로), 화면(JSP·JS)에서 일부 거래 주소·Job 이름을 부르고 없는 주소도 섞는다. 모듈마다 아무도 안 부르고 근거도 없는 메서드를 둔다. 화면 연결 정밀도 ≥ 0.95·재현율 ≥ 0.90, 근거 없는 메서드를 "근거 없음"으로 적은 비율 ≥ 0.90, 근거 있는 진입점을 "근거 없음"으로 잘못 적은 비율 ≤ 0.05
 - `jexpat asset selftest`(0.6.0): 흔하지 않은 이름(태그 `<q key=…>`, 애너테이션 `@Gate`, 패키지 zz.*)만 쓰는 가짜 프로젝트. XML SQL 24개(하위 요소 조립·`${}` 포함)와 키 문자열로 부르는 메서드, 자바 안 SQL(StringBuilder·결합·상수), 사람 문장 5개, pom(속성 치환·플러그인 의존성)과 jar, 복잡도를 아는 메서드 2개, 아무도 안 부르는 메서드 2개와 get, 소켓·파일·IP·URL·jdbc·경로, 주석 붙은 필드 10개를 심는다. 0.6.1: 이름표가 SQL 옆 요소에 있는 XML(파일당 SQL 1개 12개, 묶음 파일 1개에 12개), 소유자 이름이 붙은 테이블(APP.TB_M)과 안 붙은 테이블(TB_M), 한 주석을 6개 필드가 함께 쓰는 경우, '업무명 : 값' 꼴 주석을 더 심는다.
   - AS-T1 SQL 찾기 1.00·사람 문장 0개, AS-T2 테이블·동작 1.00, AS-T3 SQL-메서드 잇기 1.00, AS-T4 진입점 CRUD 1.00, AS-T5 라이브러리 5개 점검 전부, AS-T6 복잡도 1.00, AS-T7 닿지 않는 메서드 1.00·오표시 0, AS-T8 외부 연동 1.00, AS-T9 약어 1.00
+  - 0.7.0 AS-X1~X6: 확장자가 xml이 아닌 XML·주석으로 시작하는 SQL, 같은 SQL 이름을 두 클래스가 쓸 때 같은 이름 파일로만 잇기, 조각 끼워 넣기·자식 요소로 시작하는 SQL, SQL 안 SQL(키 조회) 따로 세기, 인코딩 선언이 틀린 XML, 깨진 XML 부분 읽음
+  - 0.7.0 AS-P1~P4: 임의 이름 프레임워크 프로필(확장자 .zio·.zlay·.zrun, 패키지 zz.fw.)을 따로 만든 폴더에 두고 고르기, 항목↔메서드 잇기·빠진 쪽 세기, 구역별 필드·문자열로 부르는 레이아웃·텍스트 머리 주석, 표지 1개뿐이면 고르지 않기
+- `jexpat pattern selftest`의 업무 폴더 점검(0.7.0): 임의 이름 소스(업무 5개 × api·core, 3개만 res와 .qmap, 1개는 core/impl 더, 다른 모듈에 같은 패키지 경로, 테스트 폴더, 하위 폴더 없는 폴더). SP-F1 업무 폴더 정답대로, SP-F2 배치가 같은 폴더끼리 틀, SP-F3 하위 폴더 없는 폴더는 틀 없음
 - `jexpat bench run`: 공개 코드 4종(eGovFrame, mall, RuoYi, petclinic)으로 기본·패턴 단계를 2번씩 돌려 결과가 같은지, 표끼리 앞뒤가 맞는지 확인하고 selftest도 함께 돌린다. 점검 항목(`jexpat/bench_data/checks.yaml`)은 전부 모든 코드에 같은 기준으로 적용한다.
   - 코퍼스 준비: 받은 `bench-corpora.zip`을 풀어 `bench_corpora/`를 만들거나, 인터넷이 되면 `jexpat bench fetch`(git 필요)
   - 결과: `bench_out/bench_report.md`
@@ -294,10 +316,13 @@ jexpat link run -o out
 | 0.5.0 2단계 selftest(시드 10개) | BP-1~3·5·8 이전과 같음, BP-9 1.00·선택 칸 표시 10/10. 선택 칸을 갈래로 처리하면 10개 중 7개에서 BP-9 0.50 |
 | 0.5.0 3단계 selftest(시드 10개) | LP-1~4·6·7 전부 1.00. `label_by: role`이면 LP-3a 0.75 |
 | 0.5.0 공개 코드 변화 | 연계 패턴 eGov 46→43, mall 16→17, RuoYi·petclinic 같음. 세부 모양→연계 모양 eGov 638→632, mall 114→105. 행위 패턴 mall 14→13(갈래 8→6, 선택 칸 있는 관용구 3), eGov 23 그대로(선택 칸 8). 데이터 항목은 mall만 생김(42종, 줄기 421) |
+| 0.7.0 bench 4종 + selftest | 필수 점검 전부 통과(selftest 50/50). eGov·mall의 기존 1·2·3단계·추가 분석 표 해시는 0.6.2 개발본과 같고 새 표만 늘어남. SQL 수 같음(eGov 10,240, mall 602, RuoYi 155, petclinic 1). 공개 코드 4종에서 고른 프로필 없음. 업무 폴더 / 폴더 틀: eGov 158 / 4(가장 큰 틀 133개 폴더: service·service/impl·web), mall 9 / 2(모듈 단위로 나옴), RuoYi 30 / 1, petclinic 5 / 0(하위 폴더 없음). 공개 코드 결과는 눈으로 확인만 함 |
 | 업무영역 | eGov 깊이 2(확정), mall·RuoYi·petclinic 깊이 1(확정) |
 | 생성 코드 의심 | mall 패턴 18개 중 9개(실제로 코드 생성기가 만든 `*Example` 클래스들), 나머지 코드 0개 |
 
 ## 8. 변경 사항
+
+0.7.0: (1) XML 읽기: lxml 복구 모드·인코딩 선언 불일치 기록·'부분 읽음' 기록·외부 DTD 안 읽음, 확장자와 상관없이 `<?xml`로 시작하면 XML로 읽음, 요소 구조(`xml_elements`)·XML 종류(`xml_kinds`) 표. XML 안 SQL: 앞에 주석이 붙은 SQL, 자식 요소로 시작하는 SQL, 다른 요소 글 끼워 넣기(속성값 참조), SQL 안 SQL(키 조회) 따로 세기, 형제 구조로 넓히기. 같은 이름 파일 짝(`file_pairs`)과 그 짝으로 SQL 잇기. (2) 프레임워크 프로필(YAML) 구조와 `nexcore` 초안. (3) 프로필이 정한 정의 파일 분석(항목·필드·자바 연결), 추가 분석 8번 카드. (4) 1단계 업무 폴더 단위(`sp_folders`, `sp_folder_patterns`). 기본 단계에 `all_files` 표 추가(스키마 fnd-1.2). selftest: SP-F1~F3, AS-X1~X6, AS-P1~P4 추가.
 
 0.6.2: 통합 보고서의 '자세히' 창을 오른쪽 패널에서 화면 가운데 팝업으로 바꿈(Esc·바깥 클릭으로 닫힘). 추가 분석: '호출하는 곳을 못 찾은 SQL' 목록(AS-1g, 안 쓰는 SQL 후보)을 따로 보여줌. 약어 사전: 늘 같이 붙어 다니는 조각과 낱말이 같으면 근거가 많은 쪽에만 남김, 나올 때마다 앞·뒤 글자가 같은 조각(업데이트→'데이')은 잘린 말로 보고 뺌. report.md의 메서드 이름을 '클래스.메서드'로 짧게. selftest에 AS-T3o 추가, AS-T9n에 같이 붙는 조각 경우 추가. eGov 약어 314→267(빠진 것 대부분 '시스템'·'조회' 같은 잘못된 짝, 맞던 것 일부도 빠짐: 주소록·회의실·변경 등).
 

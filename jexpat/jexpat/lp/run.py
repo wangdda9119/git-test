@@ -169,9 +169,9 @@ def load(out):
                          "ifaces": [x for x in (r[6] or "").split(";") if x]}
                   for r in con.execute("select fqn, kind, area, origin, role, super_fqn, interfaces from types").fetchall()}
     F["methods"] = {r[0]: {"type": r[1], "ctor": r[2], "abstract": r[3], "unit": r[4], "ann": _anns(r[5]),
-                           "annv": _annv(r[6]), "path": r[7]}
+                           "annv": _annv(r[6]), "path": r[7], "name": r[8]}
                     for r in con.execute("select unit_key, type_fqn, is_ctor, is_abstract, is_unit, annotations, ann_values, "
-                                         "path from methods").fetchall()}
+                                         "path, name from methods").fetchall()}
     for fqn, ann, annv in con.execute("select fqn, annotations, ann_values from types").fetchall():
         F["types"][fqn]["ann"] = _anns(ann)
         F["types"][fqn]["annv"] = _annv(annv)
@@ -186,6 +186,15 @@ def load(out):
     F["decl_how"] = con.execute("select distinct type_fqn, xml_path, tag || '@' || attr, value from class_xml_links "
                                 "order by 1, 2, 3, 4").fetchall()
     F["xml_root"] = dict(con.execute("select path, xml_root from files where kind = 'xml'").fetchall())
+    F["pairs"], F["pair_vals"] = [], defaultdict(set)
+    try:  # 0.7.0부터: 같은 이름 짝(클래스 ↔ XML 정의 파일)
+        F["pairs"] = con.execute("select p.type_fqn, p.path from file_pairs p join files f on f.path = p.path "
+                                 "and f.kind = 'xml' order by 1, 2").fetchall()
+        for xp, v in con.execute("select distinct n.path, n.value from xml_nodes n join file_pairs p on p.path = n.path "
+                                 "where n.attr <> '#text'").fetchall():
+            F["pair_vals"][xp].add(v)
+    except Exception:
+        pass
     F["root"] = dict(con.execute("select key, value from run_info").fetchall()).get("root")
     con.close()
     return F
@@ -293,6 +302,16 @@ def build_edges(F, lcfg):
             seen_site.add((uk, seq, ctx, val))
             items[uk][(val, ctx)] += 1
     F["_items"] = items
+    # 같은 이름 짝: 클래스와 이름이 같은 XML 정의 파일 안에 메서드 이름이 값으로 적혀 있으면 그 메서드 → XML
+    by_type = defaultdict(list)
+    for uk, m in F["methods"].items():
+        if m["unit"] and not m["ctor"]:
+            by_type[m["type"]].append(uk)
+    for t, xp in F.get("pairs", ()):
+        vs = F["pair_vals"].get(xp, set())
+        for uk in by_type.get(t, ()):
+            if F["methods"][uk].get("name") in vs:
+                xml[uk].setdefault(xp, "XML:%s 같은 이름" % (F["xml_root"].get(xp) or "?"))
     decl = defaultdict(set)
     for t, xp in F["decl"]:
         decl[t].add(xp)

@@ -182,6 +182,9 @@ def run_all(cdir, out, only, jobs, base_cfg):
                           ("SP-7", "합성: 대표와 다른 줄 수·원문을 맞게 적은 비율", 0.90),
                           ("SP-3", "합성: 빈칸을 같은 종류로 찾은 비율", 0.90)):
             rows.append(("selftest", k, nm, "gate", "%.4f" % r[k], ">= %s" % th, "PASS" if r[k] >= th else "FAIL", ""))
+        for k, nm in (("SP-F1", "합성: 업무 폴더 찾기"), ("SP-F2", "합성: 폴더 틀 묶기"), ("SP-F3", "합성: 하위 폴더 없는 폴더 틀 없음")):
+            if k in r:
+                rows.append(("selftest", k, nm, "gate", str(bool(r[k])), "True", "PASS" if r[k] else "FAIL", ""))
         for v, x in r["SP-1_by_variation"].items():
             rows.append(("selftest", "SP-1:" + v, "합성: 변형 '%s' 찾은 비율" % v, "gate", "%.4f" % x, ">= 0.8",
                          "PASS" if x >= 0.8 else "FAIL", ""))
@@ -243,6 +246,13 @@ def run_all(cdir, out, only, jobs, base_cfg):
             v = float(r[k])
             rows.append(("selftest", k, nm, "gate", "%.4f" % v, "%s %s" % (op, th),
                          "PASS" if _cmp(v, op, th) else "FAIL", ""))
+        for k, nm in (("AS-X1", "합성: 다른 확장자 XML·주석 시작 SQL"), ("AS-X2", "합성: 같은 이름 파일 SQL로만 잇기"),
+                      ("AS-X3", "합성: 조각 끼워 넣기·자식 먼저 SQL"), ("AS-X4", "합성: 안에 든 SQL 따로 세기"),
+                      ("AS-X5", "합성: 인코딩 선언 틀린 XML"), ("AS-X6", "합성: 깨진 XML 부분 읽음"),
+                      ("AS-P1", "합성: 팀 프로필 고르기"), ("AS-P2", "합성: 정의 항목↔메서드 잇기"),
+                      ("AS-P3", "합성: 정의 파일 필드·레이아웃·머리 주석"), ("AS-P4", "합성: 표지 모자라면 프로필 안 고름")):
+            if k in r:
+                rows.append(("selftest", k, nm, "gate", str(bool(r[k])), "True", "PASS" if r[k] else "FAIL", ""))
     except Exception as e:
         rows.append(("selftest", "A-RUN", "추가 분석 selftest 실행", "gate", repr(e)[:200], "", "FAIL", ""))
     write_report(out, rows, summ, corpora)

@@ -31,12 +31,39 @@ def walk(root, cfg):
                     stats["test_files_excluded"] += 1
                     continue
                 java.append(rel)
-            elif low.endswith(tuple(e.lower() for e in cfg["xml_exts"])):
+            elif low.endswith(tuple(e.lower() for e in cfg["xml_exts"])) or (
+                    cfg.get("xml_sniff") and _looks_xml(os.path.join(dirpath, fn), cfg)):
                 if in_test:
                     stats["test_files_excluded"] += 1
                     continue
                 xml.append(rel)
     return java, xml, allfiles, stats
+
+
+_SNIFF_SKIP = (".java", ".class", ".jar", ".zip", ".war", ".ear", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".exe",
+               ".dll", ".so", ".html", ".htm", ".jsp")
+
+
+def _looks_xml(path, cfg):
+    """확장자와 상관없이 내용이 XML 선언(<?xml)으로 시작하면 XML로 본다(예: 프레임워크 전용 확장자의 XML 정의 파일)."""
+    if path.lower().endswith(_SNIFF_SKIP):
+        return False
+    try:
+        if os.path.getsize(path) > cfg.get("xml_sniff_max_bytes", 20000000):
+            return False
+        with open(path, "rb") as fh:
+            head = fh.read(64)
+    except OSError:
+        return False
+    for bom in (codecs.BOM_UTF8,):
+        if head.startswith(bom):
+            head = head[len(bom):]
+    if head.startswith(codecs.BOM_UTF16_LE) or head.startswith(codecs.BOM_UTF16_BE):
+        try:
+            head = head.decode("utf-16").encode("utf-8")
+        except UnicodeDecodeError:
+            return False
+    return head.lstrip().startswith(b"<?xml")
 
 
 def decode(data, fallback="cp949"):

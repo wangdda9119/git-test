@@ -38,7 +38,10 @@ SCHEMA = {
     "calls": [("unit_key", V), ("seq", I), ("line", I), ("kind", V), ("method", V), ("argc", I),
               ("recv_kind", V), ("recv_text", V), ("recv_type", V), ("recv_how", V), ("recv_origin", V),
               ("target_unit", V), ("in_lambda", B), ("as_stmt", B), ("str_args", V)],
-    "xml_nodes": [("path", V), ("line", I), ("tag", V), ("attr", V), ("value", V)],
+    "xml_nodes": [("path", V), ("line", I), ("tag", V), ("attr", V), ("value", V), ("elem", I)],
+    "xml_elements": [("path", V), ("elem", I), ("parent", I), ("depth", I), ("line", I), ("tag", V), ("ns", V),
+                     ("elem_path", V), ("attrs", I), ("text_len", I), ("children", I)],
+    "xml_kinds": [("kind", V), ("files", I), ("partial_files", I), ("common_paths", V), ("example", V)],
     "vocab_role": [("token", V), ("count", I), ("share", D)],
     "vocab_verb": [("kind", V), ("token", V), ("count", I), ("rank", I)],
     "key_containers": [("type", V), ("readers", V), ("writers", V), ("calls", I), ("literal_ratio", D),
@@ -49,6 +52,8 @@ SCHEMA = {
                     ("target", V), ("xml_path", V), ("xml_line", I), ("tag", V), ("attr", V)],
     "class_xml_links": [("type_fqn", V), ("type_kind", V), ("link_kind", V), ("match", V), ("xml_path", V),
                         ("line", I), ("tag", V), ("attr", V), ("value", V)],
+    "file_pairs": [("type_fqn", V), ("path", V), ("ext", V), ("how", V)],
+    "all_files": [("path", V), ("dir", V), ("ext", V)],
     "area_depths": [("depth", I), ("groups", I), ("modularity", D)],
     "area_groups": [("area", V), ("types", I), ("top_level", I)],
     "conv_rules": [("antecedent", V), ("consequent", V), ("count", I), ("support", D), ("confidence", D),
@@ -69,12 +74,12 @@ def _work(item):
             f = java_facts.extract(rel, text.encode("utf-8"))
             f["encoding"] = enc
         else:
-            f = xml_facts.extract(rel, data)
+            f = xml_facts.extract(rel, data, fallback=fallback)
         f["fatal"] = None
     except Exception as e:  # 파일 하나의 실패가 전체를 멈추지 않게
         f = {"path": rel, "fatal": "%s: %s" % (type(e).__name__, str(e)[:200]), "types": [], "imports": [],
              "package": "", "errors": 1, "missing": 0, "first_error_line": None, "generated": False,
-             "lines": 0, "ok": False, "nodes": [], "root": None, "encoding": "?"}
+             "lines": 0, "ok": False, "nodes": [], "elements": [], "root": None, "encoding": "?"}
     f["kind"] = kind
     return f
 
@@ -139,7 +144,8 @@ def analyze_all(jfacts, xfacts, allfiles, cfg, copy_facts=False):
     idx.resolve_calls()
     A.const_args(idx)
     keys = A.key_containers(idx, cfg)
-    link_rules, vlinks = A.value_links(idx, xfacts, allfiles, cfg)
+    pairs = A.file_pairs(idx, allfiles)
+    link_rules, vlinks = A.value_links(idx, xfacts, allfiles, cfg, pairs)
     cxlinks = A.class_xml_links(idx, xfacts)
     area = A.business_area(idx, cfg, vlinks, keys)
     com = A.origin_and_com(idx, cfg)
@@ -148,7 +154,7 @@ def analyze_all(jfacts, xfacts, allfiles, cfg, copy_facts=False):
     verb_vocab, suffix_vocab = A.verbs(idx, cfg)
     return {"idx": idx, "area": area, "com": com, "role_vocab": role_vocab, "n_named": n_named, "rules": rules,
             "verb_vocab": verb_vocab, "suffix_vocab": suffix_vocab, "keys": keys, "link_rules": link_rules,
-            "vlinks": vlinks, "cxlinks": cxlinks}
+            "vlinks": vlinks, "cxlinks": cxlinks, "pairs": pairs}
 
 
 def build_tables(res, jfacts, xfacts, cfg):
@@ -159,12 +165,29 @@ def build_tables(res, jfacts, xfacts, cfg):
         T["files"].append((f["path"], "java", f.get("encoding"), f.get("bytes"), f.get("lines"), f.get("sha256"),
                            ok, f["errors"], f["missing"], f.get("first_error_line"), f.get("generated", False),
                            len(f["types"]), None, f.get("fatal")))
+    kinds = {}
     for x in xfacts:
+        note = x.get("fatal") or "; ".join(v for v in (
+            ("부분 읽음: 오류 %d건, 첫 오류 %s줄 %s" % (x.get("parse_errors", 0), x.get("first_error_line"),
+                                                   x.get("error") or "")).strip() if x.get("partial") else None,
+            x.get("enc_note"), None if x.get("ok") else x.get("error")) if v) or None
         T["files"].append((x["path"], "xml", x.get("encoding"), x.get("bytes"), None, x.get("sha256"),
-                           bool(x.get("ok")) and not x.get("fatal"), x.get("parse_errors", 0), 0, None, False, 0,
-                           x.get("root"), x.get("fatal") or x.get("error")))
-        for line, tag, attr, val in x.get("nodes") or []:
-            T["xml_nodes"].append((x["path"], line, tag, attr, val))
+                           bool(x.get("ok")) and not x.get("fatal") and not x.get("partial"), x.get("parse_errors", 0),
+                           0, x.get("first_error_line"), False, 0, x.get("root"), note))
+        for nd in x.get("nodes") or []:
+            T["xml_nodes"].append((x["path"],) + tuple(nd[:4]) + ((nd[4] if len(nd) > 4 else None),))
+        for e in x.get("elements") or []:
+            T["xml_elements"].append((x["path"],) + tuple(e))
+        if x.get("kind_sig"):
+            k = kinds.setdefault(x["kind_sig"], {"files": [], "partial": 0, "paths": Counter()})
+            k["files"].append(x["path"])
+            k["partial"] += 1 if x.get("partial") else 0
+            k["paths"].update(x.get("sig_paths") or [])
+    for kd, k in kinds.items():
+        n = len(k["files"])
+        common = [p for p, c in sorted(k["paths"].items(), key=lambda pc: (-pc[1], pc[0])) if c * 2 >= n][:30]
+        T["xml_kinds"].append((kd, n, k["partial"], " ; ".join(common), sorted(k["files"])[0]))
+    T["xml_kinds"].sort(key=lambda r: (-r[1], r[0]))
     unres = Counter()
     # 수신자를 못 푼 호출이라도, 분석 소스 어디에도 같은 이름 메서드가 없으면 내부 호출일 수 없다 → 외부(EXT).
     inner_names = {m["name"] for t in idx.all_types for m in t["methods"]}
@@ -209,6 +232,7 @@ def build_tables(res, jfacts, xfacts, cfg):
                        for r in res["link_rules"]]
     T["value_links"] = list(res["vlinks"])
     T["class_xml_links"] = list(res["cxlinks"])
+    T["file_pairs"] = list(res["pairs"])
     T["conv_rules"] = list(res["rules"])
     T["area_depths"] = [tuple(r) for r in res["area"]["table"]]
     ag = Counter()
@@ -219,7 +243,7 @@ def build_tables(res, jfacts, xfacts, cfg):
             agt[t["area"]] += 1
     T["area_groups"] = sorted((a, n, agt[a]) for a, n in ag.items())
     T["dup_types"] = sorted(idx.dups)
-    for k in ("files", "types", "fields", "methods", "xml_nodes", "class_xml_links", "dup_types"):
+    for k in ("files", "types", "fields", "methods", "xml_nodes", "xml_elements", "class_xml_links", "dup_types"):
         T[k].sort(key=lambda r: tuple("" if v is None else str(v) for v in r))
     T["calls"].sort(key=lambda r: (r[0], r[1]))
     return T
@@ -276,6 +300,23 @@ def run(root, out, cfg, jobs=1, quiet=False):
     java, xml, allfiles, wstats = scan.walk(root, cfg)
     log("  Java %d, XML %d, 전체 %d, 테스트 제외 %d" % (len(java), len(xml), len(allfiles),
                                                  wstats["test_files_excluded"]))
+    from . import profile as PF
+    import copy
+    cfg = copy.deepcopy(cfg)  # 프로필이 바꾸는 값이 다른 실행(벤치 등)에 남지 않게
+    chosen = PF.detect(root, java, allfiles, cfg)
+    if chosen:
+        PF.apply_fnd(cfg, chosen)
+        if any((pr.get("fnd") or {}).get("exclude_globs") for pr, _s, _e in chosen):
+            java, xml, allfiles = PF.refilter(java, xml, allfiles, cfg)
+        if any((pr.get("fnd") or {}).get("xml_exts") for pr, _s, _e in chosen):
+            have = set(xml)
+            exts = tuple(e.lower() for e in cfg["xml_exts"])
+            jset = set(java)
+            xml = sorted(have | {r for r in allfiles if r.lower().endswith(exts) and r not in jset
+                                 and not any(p in cfg["test_dirs"] for p in r.split("/")[:-1])
+                                 and "/src/test/" not in "/" + r})
+        log("  프레임워크 프로필: " + "; ".join("%s(점수 %d: %s)" % (pr["name"], s, ", ".join(ev))
+                                          for pr, s, ev in chosen))
     if not java:
         raise SystemExit("Java 파일이 없습니다. 루트 경로를 확인하십시오.")
     log("[2/5] 사실 추출(1회 파싱, 해시 캐시)")
@@ -287,6 +328,9 @@ def run(root, out, cfg, jobs=1, quiet=False):
     res = analyze_all(jfacts, xfacts, allfiles, cfg)
     log("[4/5] 표 작성")
     T = build_tables(res, jfacts, xfacts, cfg)
+    T["all_files"] = sorted((r, r.rsplit("/", 1)[0] if "/" in r else "",
+                             ("." + r.rsplit("/", 1)[-1].rsplit(".", 1)[-1].lower()) if "." in r.rsplit("/", 1)[-1] else "")
+                            for r in allfiles)
     total = time.time() - t_all
     M = metrics(T, res, cfg, {"parse_sec": parse_sec, "parsed": parsed, "total_sec": total})
     T["metrics"] = M
@@ -295,6 +339,7 @@ def run(root, out, cfg, jobs=1, quiet=False):
             ("area_how", res["area"]["how"]), ("area_prefix", res["area"]["prefix"]),
             ("area_stability", str(res["area"].get("stability"))), ("area_groups", str(res["area"]["groups"])),
             ("test_files_excluded", str(wstats["test_files_excluded"])),
+            ("profiles", PF.summary(chosen)),
             ("config", json.dumps(cfg, ensure_ascii=False, sort_keys=True))]
     T["run_info"] = info
     log("[5/5] 저장: %s" % out)

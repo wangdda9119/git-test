@@ -12,6 +12,7 @@ from ..tables import write_tables
 from . import cluster as CL
 from . import template as TP
 from .diff import CATS, member_diffs
+from . import folders as FO
 from .units import build_units, h
 
 V, I, D, B = "VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN"
@@ -44,6 +45,7 @@ SCHEMA = {
     "sp_metrics": [("id", V), ("name", V), ("value", V), ("target", V), ("verdict", V)],
     "sp_run_info": [("key", V), ("value", V)],
 }
+SCHEMA.update(FO.SCHEMA)
 NO_HASH = {"sp_metrics", "sp_run_info"}
 SIZE = [(50, "~50줄"), (200, "51~200줄"), (500, "201~500줄"), (10 ** 9, "500줄 초과")]
 R_SHORT = "짧은 메서드만 있음(문장 3개 미만)"
@@ -259,6 +261,12 @@ def run(out, cfg, quiet=False, root=None):
             ex = sorted(t for t, s in shape_of.items() if s == sh)[0]
             T["sp_shapes"].append((sid, n, len(sh), " + ".join(sh), ex))
     T["sp_class_shapes"] = sorted((t, shape_id[s]) for t, s in shape_of.items() if s in shape_id)
+    # 폴더(업무) 단위
+    from ..profile import selected as _profiles
+    ft, fst = FO.analyze(out, units, assign, dict(T["sp_class_shapes"]), pcfg, _profiles(out, cfg))
+    T.update(ft)
+    log("  업무 폴더 %d개, 폴더 틀 %d개(틀에 든 폴더 %d), 역할 폴더 이름 %d개" % (
+        fst["folders"], fst["patterns"], fst["in_pattern"], len(fst["role_dir_names"])))
     # 덮는 비율(줄 수 기준) + 정합성
     meth = [u for u in units if u["kind"] == "method"]
     total = sum(u["end"] - u["line"] + 1 for u in meth)
@@ -301,7 +309,8 @@ def run(out, cfg, quiet=False, root=None):
     T["sp_units"].sort(key=lambda r: r[0])
     T["sp_run_info"] = [("tool_version", C.TOOL_VERSION), ("root", root),
                         ("config", json.dumps(pcfg, ensure_ascii=False, sort_keys=True)),
-                        ("cluster", json.dumps(cst, ensure_ascii=False, sort_keys=True))]
+                        ("cluster", json.dumps(cst, ensure_ascii=False, sort_keys=True)),
+                        ("folders", json.dumps(fst, ensure_ascii=False, sort_keys=True))]
     log("[pattern 5/5] 저장: %s" % pdir)
     hashes = write_tables(T, SCHEMA, pdir, "pattern.duckdb", NO_HASH)
     with open(os.path.join(pdir, "table_hashes.json"), "w", encoding="utf-8") as fh:
@@ -312,6 +321,7 @@ def run(out, cfg, quiet=False, root=None):
                    "how": "단위의 문장 줄(L3, 변수 번호 v1·v2…는 v로 바꿔 비교) 안에 required 줄이 순서대로 모두 있고, required 줄 수 / 단위 줄 수 ≥ rule_min_cover 이면 일치",
                    "rules": rules}, fh, ensure_ascii=False, indent=1)
     from .report import write_all
+    cov["folders"] = fst
     rp = write_all(pdir, T, pats, cov, cst, sc, dict(pcfg, _long=fnd["fcfg"]["long_method_stmts"]), units, root, hashes)
     log("완료: %.1fs  보고서: %s" % (time.time() - t0, rp))
     return T, M

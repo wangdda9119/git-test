@@ -121,6 +121,11 @@ def _clean_row(r):
 
 def _sp(con, have, D):
     D["sp_overview"] = [_clean_row(r) for r in _rows(con, "sp", "sp_overview")]
+    if "sp_folders" in have["sp"]:
+        D["sp_folders"] = [_clean_row(r) for r in _rows(con, "sp", "sp_folders", order="ORDER BY classes DESC, folder",
+                                                       limit=MAX_ROWS)]
+        D["sp_folder_patterns"] = [_clean_row(r) for r in _rows(con, "sp", "sp_folder_patterns",
+                                                               order="ORDER BY folders DESC, folder_pattern")]
     pats = _rows(con, "sp", "sp_patterns", ["pattern_id", "scope", "members", "variants", "areas", "area_list",
                                              "classes", "loc", "holes", "quality", "generated_suspect", "rep_unit",
                                              "inherited_from", "template_source"],
@@ -257,6 +262,10 @@ def _as(con, have, D):
     put("as_ext_owners", "asset_external_owners", "ORDER BY callers DESC, type_fqn")
     put("as_terms", "asset_terms", "ORDER BY support DESC, token")
     put("as_ids", "asset_id_comments", "ORDER BY uses DESC, identifier")
+    put("as_res_summary", "asset_resource_summary", "ORDER BY kind")
+    put("as_res_files", "asset_resource_files", "ORDER BY kind, path",
+        ["kind", "path", "items", "fields", "props", "class_fqn", "link_how", "note"])
+    put("as_xml_kinds", "asset_xml_kinds", "ORDER BY files DESC, kind")
 
 
 def _units(con, have, D):
@@ -680,6 +689,11 @@ sp(){const v=[h('h1',{cls:'s1'},stTag(1),'코드 모양이 같은 메서드'),
  const cols=[{k:'pattern_id',t:'묶음',f:r=>nm(1,r.pattern_id),sort:r=>r.members},{k:'members',t:'메서드 수',num:1},{k:'areas',t:'업무영역',num:1},{k:'rep_unit',t:'대표 메서드',mono:1,w:1},{k:'loc',t:'코드 줄 합',num:1}];
  if(has('bp'))cols.push({k:'_bp',t:'호출 갈래',num:1,tip:'2단계에서 몇 가지 행위로 나뉘었나',f:r=>r._bp>1?h('b',null,r._bp+'가지'):r._bp+'가지'});
  if(has('lp'))cols.push({k:'_lp',t:'연결 모양',num:1,tip:'진입점의 3단계 연결 모양 가짓수',f:r=>r._lp?r._lp+'가지':h('span',{cls:'dim'},'-')});
+ if((D.sp_folders||[]).length){const fp=D.sp_folder_patterns||[];
+  v.push(card('업무 폴더 '+fmt(D.sp_folders.length)+'개 · 폴더 틀 '+fp.length+'개',
+   h('p',{cls:'small muted',style:'margin-top:-4px'},'업무 폴더 = 여러 곳에 되풀이되는 하위 폴더(biz·service·mapper 같은 역할 폴더)를 건너뛰고 올라가 만나는 폴더. 폴더 틀 = 하위 폴더·정의 파일 배치가 같은 업무 폴더 묶음입니다.'),
+   fp.length?table([{k:'folder_pattern',t:'폴더 틀',mono:1},{k:'folders',t:'폴더',num:1},{k:'same',t:'배치 같음',num:1},{k:'classes',t:'클래스',num:1},{k:'common',t:'공통',w:1},{k:'partial',t:'일부(가진 폴더/전체)',w:1}],fp,{sort:'folders',search:false}):h('p',{cls:'small muted'},'배치가 같은 업무 폴더가 2개 이상인 틀이 없습니다.'),
+   h('details',null,h('summary',null,'업무 폴더 목록'),table([{k:'folder',t:'업무 폴더',mono:1,w:1},{k:'folder_pattern',t:'폴더 틀',mono:1},{k:'classes',t:'클래스',num:1},{k:'units',t:'비교 메서드',num:1},{k:'units_in_pattern',t:'구조 묶음에 듦',num:1},{k:'sub_dirs',t:'하위 폴더',mono:1},{k:'roles',t:'역할'},{k:'exts',t:'정의 파일',mono:1},{k:'calls_out',t:'다른 폴더 호출',num:1}],D.sp_folders,{sort:'classes',limit:50}))))}
  v.push(card('구조 묶음 '+rows.length+'개',table(cols,rows,{sort:'members',onRow:r=>openPattern(1,r.pattern_id),text:r=>NAME[1][r.pattern_id]+' '+r.pattern_id+' '+r.rep_unit+' '+r.area_list})));
  if(D.sp_uncovered)v.push(card('어느 구조 묶음에도 안 든 클래스 ('+fmt(K.sp_uncovered)+')',h('p',{cls:'small muted',style:'margin-top:-4px'},'비슷한 모양이 없어 따로 봐야 하는 클래스입니다. 긴 순서.'),
   table([{k:'class_fqn',t:'클래스',mono:1,w:1},{k:'methods',t:'메서드',num:1},{k:'lines',t:'줄',num:1},{k:'reason',t:'안 묶인 이유',w:1},{k:'similar_count',t:'비슷한 클래스',num:1}],D.sp_uncovered,{sort:'lines',limit:50})));
@@ -761,6 +775,12 @@ ast(){const v=[h('h1',{cls:'s4'},h('span',{cls:'stt s4'},'추가 분석'),'SQL·
   h('p',{cls:'small muted'},'변수·메서드 이름을 대문자·밑줄로 쪼개고, 선언 옆·윗줄 한글 주석과 짝지은 뒤, 같은 조각이 든 이름들에 되풀이해 나오는 한글을 골랐습니다.'),
   table([{k:'token',t:'조각',mono:1},{k:'korean',t:'한글(추정)'},{k:'support',t:'근거 수',num:1},{k:'identifiers',t:'조각이 든 이름',num:1},{k:'share',t:'비율',num:1,f:r=>pct(r.share,1)},{k:'examples',t:'예',mono:1,w:1}],D.as_terms||[],{sort:'support',limit:40}),
   (D.as_ids||[]).length?h('details',null,h('summary',null,'이름별 주석 짝 '+fmt(K.as_ids)+'개'),table([{k:'identifier',t:'이름',mono:1},{k:'korean',t:'주석'},{k:'uses',t:'횟수',num:1},{k:'kinds',t:'종류'},{k:'sample',t:'예',mono:1,w:1}],D.as_ids,{sort:'uses',limit:50})):''));
+ // 8. 프레임워크 정의 파일
+ if((D.as_res_summary||[]).length||(D.as_xml_kinds||[]).length)v.push(card('8. 프레임워크 정의 파일',use('프레임워크 프로필에 적힌 정의 파일(SQL 매핑·화면 입출력·전문 레이아웃·배치 스크립트 등)의 개수, 항목, 자바와의 연결.'),
+  h('p',{cls:'small muted'},'프로필이 고른 확장자의 파일을 읽어 항목(태그·id)을 세고, 같은 이름 클래스 또는 코드에 적힌 파일 이름으로 자바와 이었습니다. 프로필이 없으면 이 표는 비어 있습니다.'),
+  table([{k:'kind',t:'종류'},{k:'title',t:'설명',w:1},{k:'profile',t:'프로필'},{k:'files',t:'파일',num:1},{k:'items',t:'항목',num:1},{k:'fields',t:'필드',num:1},{k:'linked_files',t:'자바와 이어진 파일',num:1},{k:'items_no_method',t:'이어지지 않은 항목',num:1},{k:'methods_no_item',t:'항목 없는 메서드',num:1}],D.as_res_summary||[],{}),
+  (D.as_res_files||[]).length?h('details',null,h('summary',null,'파일 목록 '+fmt(K.as_res_files)+'개'),table([{k:'kind',t:'종류'},{k:'path',t:'파일',mono:1,w:1},{k:'items',t:'항목',num:1},{k:'fields',t:'필드',num:1},{k:'class_fqn',t:'이어진 클래스',mono:1,w:1},{k:'link_how',t:'어떻게'},{k:'props',t:'속성',mono:1,w:1}],D.as_res_files,{limit:50})):'',
+  (D.as_xml_kinds||[]).length?h('div',null,h('h3',null,'XML 종류(최상위 태그 기준)'),table([{k:'kind',t:'종류',mono:1},{k:'files',t:'파일',num:1},{k:'partial_files',t:'부분 읽음',num:1},{k:'common_paths',t:'공통 구조',mono:1,w:1},{k:'example',t:'예',mono:1,w:1}],D.as_xml_kinds,{sort:'files',limit:30})):''));
  return v},
 
 units(){const v=[h('h1',null,'메서드 찾기'),how('읽는 법',['메서드 하나가 1·2·3단계에서 각각 어느 묶음에 들었는지 한 줄로 봅니다.','묶음 이름을 누르면 그 묶음이, 줄을 누르면 같은 작업 묶음·같은 클래스의 메서드가 열립니다.'])];
