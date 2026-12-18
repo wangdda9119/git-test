@@ -1,8 +1,9 @@
 """1단계 폴더(업무) 단위 보기: 메서드 대신 '업무 폴더'를 한 덩어리로 보고, 폴더 구성이 같은 것끼리 묶는다.
 
 업무 폴더 찾기(프로젝트 데이터에 맞춘 이름 목록 없이, 폴더 트리 모양만 씀):
-  1) 역할 폴더 이름 R = 이름이 서로 다른 부모 폴더 folder_role_min_parents개 이상 아래에 되풀이되는 폴더 이름
-     (예: 업무마다 biz·dao·mapper·service·web 같은 하위 폴더를 두면 그 이름들이 R에 든다).
+  1) 역할 폴더 이름 R = 이름이 서로 다른 부모 폴더 folder_role_min_parents개 이상 아래에 되풀이되고,
+     다른 R 후보와 같은 부모 아래 함께 나오는 일이 그만큼(부모 이름 기준) 되풀이되는 폴더 이름
+     (예: 업무마다 biz·uio·xsql, service·web 을 함께 두면 R에 든다. 업무 이름이 따로따로 되풀이되는 것은 안 든다).
   2) 폴더 d가 역할 폴더 = d의 이름이 R에 있거나, 옆(같은 부모)에 R 이름 폴더가 2개 이상이거나,
      옆에 1개 있고 d 아래에는 R 이름 폴더가 없을 때(예: 업무 폴더 아래 batch 옆에 xsql).
      역할 폴더 안의 폴더(service/impl 등)도 역할 쪽으로 본다. 다른 역할 폴더를 아래에 품는 이름(모듈마다 있는 src)은 뺀다.
@@ -12,7 +13,8 @@
 폴더 구성 표지(비교에 쓰는 것):
   dir:하위 역할 폴더 경로, role:클래스 역할(프로필 class_roles 우선, 없으면 기본 단계 역할),
   ext:자바 아닌 파일 확장자, edge:같은 폴더 안 역할→역할 호출, pair:역할→같은 이름 파일 확장자.
-묶기: 배치 표지(dir·ext)만 쓴다. 흔한 배치부터 대표로 삼고, 대표와 겹침 비율(Jaccard) folder_similar 이상이면
+묶기: 하위 폴더나 정의 파일이 있는 폴더는 배치 표지(dir·ext)로, 없는 평평한 폴더는 든 메서드 세부 틀(얇은 틀 제외)의
+  구성으로 묶는다(basis 칸). 흔한 구성부터 대표로 삼고, 대표와 겹침 비율(Jaccard) folder_similar 이상이면
   그 틀에 붙인다(더 가지거나 덜 가진 것은 '일부'로 보임). similarity 칸 = 대표와의 Jaccard.
   역할·호출·같은 이름 파일은 묶는 데 쓰지 않고, 틀 안에서 공통/일부로 나눠 보여 준다."""
 import json
@@ -29,12 +31,12 @@ SCHEMA = {
                    ("main_patterns", V)],
     "sp_folder_patterns": [("folder_pattern", V), ("folders", I), ("same", I), ("classes", I), ("units", I),
                            ("common", V), ("partial", V), ("rep_folder", V), ("examples", V),
-                           ("common_patterns", V), ("member_list", V)],
+                           ("common_patterns", V), ("member_list", V), ("basis", V)],
     "sp_folder_classes": [("folder", V), ("type_fqn", V), ("role", V), ("shape_id", V), ("units", I),
                           ("units_in_pattern", I), ("patterns", V), ("thin_units", I)],
 }
 KINDS = (("dir", "하위 폴더"), ("role", "클래스 역할"), ("ext", "정의 파일"), ("edge", "역할 간 호출"),
-         ("pair", "같은 이름 파일"))
+         ("pair", "같은 이름 파일"), ("pat", "세부 틀"))
 
 
 def _parent(d):
@@ -68,6 +70,20 @@ def business_folders(dirs, java_dirs, min_parents=3):
         kids[_parent(d)].add(_base(d))
         occ[_base(d)].append(d)
     R = {b for b, ps in parents.items() if len(ps) >= min_parents}
+    # 역할 폴더는 '함께 나오는 묶음'으로 되풀이된다(biz·uio·xsql, service·web).
+    # 다른 후보 이름과 같은 부모 아래 함께 있는 경우가 이름이 다른 부모 min_parents곳 이상이어야 역할로 본다.
+    # (업무 이름이 여기저기 따로 되풀이되는 것 — loan, card 등 — 은 역할로 보지 않음)
+    together = defaultdict(set)
+    for p, ks in kids.items():
+        ks = sorted(k for k in ks if k in R)
+        for i, a in enumerate(ks):
+            for b in ks[i + 1:]:
+                together[(a, b)].add(_base(p))
+    keep = set()
+    for (a, b), ps in together.items():
+        if len(ps) >= min_parents:
+            keep |= {a, b}
+    R &= keep
     # 다른 역할 폴더를 아래에 품는 이름(모듈마다 있는 src 등)은 역할이 아님: 나온 곳의 절반 이상이 그러면 뺀다
     below = defaultdict(int)
     for d in alld:
@@ -231,52 +247,58 @@ def analyze(out, units, assign, shape_of_cls, pcfg, profiles=(), thin=frozenset(
                 c["thin"] += 1
             else:
                 F[b]["pats"][pid] += 1
-    # 묶기: 큰 폴더부터 대표
-    th = pcfg.get("folder_similar", 0.8)
+    # 묶기. 하위 폴더·정의 파일 배치가 있는 폴더는 배치로, 없는 폴더(평평한 업무 폴더)는 든 메서드 세부 틀 구성으로.
+    th = pcfg.get("folder_similar", 0.7)
     lay = {b: frozenset(x for x in F[b]["feats"] if x.startswith(("dir:", "ext:"))) for b in F}
-    freq = Counter(lay.values())
-    order = sorted(F, key=lambda b: (-freq[lay[b]], -len(F[b]["classes"]), b))  # 흔한 배치를 먼저 대표로
+    comp = {b: frozenset("pat:" + x for x in F[b]["pats"]) for b in F}
+    basis = {b: ("배치" if lay[b] else "세부 틀 구성" if comp[b] else None) for b in F}
+    key = {b: (lay[b] if lay[b] else comp[b]) for b in F}
     groups = []
     member = {}
-    for b in order:
-        fs = lay[b]
-        if not fs:  # 하위 폴더·정의 파일이 없는 평평한 폴더는 배치로 묶지 않음
-            member[b] = (None, None)
-            continue
-        best, bk = None, (-1.0, 0)
-        for gi, g in enumerate(groups):
-            j = _jac(fs, lay[g[0]])
-            if j >= th and (j, -gi) > bk:
-                best, bk = gi, (j, -gi)
-        if best is not None:
-            groups[best].append(b)
-            member[b] = (best, bk[0])
-        else:
-            groups.append([b])
-            member[b] = (len(groups) - 1, 1.0)
+    for bs in ("배치", "세부 틀 구성"):
+        fs_ = [b for b in F if basis[b] == bs]
+        freq = Counter(key[b] for b in fs_)
+        order = sorted(fs_, key=lambda b: (-freq[key[b]], -len(F[b]["classes"]), b))  # 흔한 구성을 먼저 대표로
+        start = len(groups)
+        for b in order:
+            fs = key[b]
+            best, bk = None, (-1.0, 0)
+            for gi in range(start, len(groups)):
+                j = _jac(fs, key[groups[gi][0]])
+                if j >= th and (j, -gi) > bk:
+                    best, bk = gi, (j, -gi)
+            if best is not None:
+                groups[best].append(b)
+                member[b] = (best, bk[0])
+            else:
+                groups.append([b])
+                member[b] = (len(groups) - 1, 1.0)
+    for b in F:
+        member.setdefault(b, (None, None))
     gid = {}
     used = set()
     for gi, g in enumerate(groups):
         if len(g) < pcfg.get("folder_min_members", 2):
             continue
-        pid = "FP-" + h("\n".join(sorted(F[g[0]]["feats"])) or g[0])[:8]
-        k = 2
+        bs = basis[g[0]]
+        sig = h(bs + "\n" + "\n".join(sorted(key[g[0]])))[:8]
+        pid, k = "FP-" + sig, 2
         while pid in used:
-            pid = "FP-%s-%d" % (h("\n".join(sorted(F[g[0]]["feats"])))[:8], k)
+            pid = "FP-%s-%d" % (sig, k)
             k += 1
         used.add(pid)
         gid[gi] = pid
-        allf = [F[b]["feats"] for b in g]
+        allf = [F[b]["feats"] | comp[b] for b in g]
         common = set.intersection(*allf) if allf else set()
         partial = set.union(*allf) - common
         # 틀 안 폴더 절반 이상이 가진 메서드 패턴(얇은 틀 제외) = 공통 세부 틀
         pc = Counter(x for b in g for x in F[b]["pats"])
         cp = sorted((x for x, n in pc.items() if n * 2 >= len(g)), key=lambda x: (-pc[x], x))
-        T["sp_folder_patterns"].append((pid, len(g), sum(1 for b in g if lay[b] == lay[g[0]]),
+        T["sp_folder_patterns"].append((pid, len(g), sum(1 for b in g if key[b] == key[g[0]]),
                                         sum(len(F[b]["classes"]) for b in g), sum(F[b]["units"] for b in g),
                                         _desc(common), _desc(partial, Counter(x for a in allf for x in a), len(g)), g[0],
                                         ", ".join(sorted(g)[:5]), ", ".join("%s(%d/%d)" % (x, pc[x], len(g)) for x in cp[:10]),
-                                        "\n".join(sorted(b or "(최상위)" for b in g))))
+                                        "\n".join(sorted(b or "(최상위)" for b in g)), bs))
     T["sp_folder_patterns"].sort(key=lambda r: (-r[1], -r[3], r[0]))
     for b in sorted(F):
         f = F[b]
@@ -294,5 +316,6 @@ def analyze(out, units, assign, shape_of_cls, pcfg, profiles=(), thin=frozenset(
                                            ", ".join("%s(%d)" % (x, n) for x, n in sorted(c["pats"].items(), key=lambda x: (-x[1], x[0]))),
                                            c["thin"]))
     stats = {"role_dir_names": R, "folders": len(F), "patterns": len(gid),
+             "by_basis": dict(Counter(basis[groups[gi][0]] for gi in gid)),
              "in_pattern": sum(1 for b in F if member[b][0] in gid)}
     return T, stats

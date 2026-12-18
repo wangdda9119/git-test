@@ -170,12 +170,31 @@ def _gen_folders(root):
     cls(base + "ord/core/impl/OrdImpl.java", "zz.shop.ord.core.impl", "OrdImpl")
     cls("app/src/main/java/zz/misc/Misc.java", "zz.misc", "Misc")
     cls("app/src/test/java/zz/shop/ord/api/OrdApiTest.java", "zz.shop.ord.api", "OrdApiTest")
+    # 평평한 모듈: 역할 하위 폴더 없이 업무 폴더에 거래 클래스만 둠. 'lnd' 이름이 서로 다른 부모 3곳에 따로 되풀이됨(역할 아님).
+    # 거래 틀 P(반복)·Q(예외)를 심는다. 정답 틀: {kx/lnd, ky/lnd}(P만), {kw/crd, kv/crd}(Q만), kz/lnd(P+Q)는 혼자.
+    P = ("java.util.List<Object> r = new java.util.ArrayList<>();\n        for (Object x : (java.util.List<?>) p) {\n"
+         "            if (x != null) {\n                r.add(x);\n            }\n        }\n        String k = \"%s\";\n"
+         "        r.add(k);\n        return r;")
+    Q = ("Object v = null;\n        try {\n            v = ((java.util.Map<?, ?>) p).get(\"%s\");\n"
+         "        } catch (RuntimeException e) {\n            v = e.getMessage();\n        }\n"
+         "        if (v == null) {\n            v = \"D\";\n        }\n        return v;")
+    fb = "web/src/main/java/yy/web/"
+    plan = {"kx/lnd": "PPP", "ky/lnd": "PP", "kz/lnd": "PQ", "kw/crd": "QQ", "kv/crd": "QQ"}
+    n = 0
+    for d, kinds in plan.items():
+        for kd in kinds:
+            n += 1
+            nm = "Tx%02d" % n
+            pk = "yy.web." + d.replace("/", ".")
+            w(fb + d + "/" + nm + ".java", "package %s;\npublic class %s {\n    public Object run(Object p) {\n        %s\n    }\n}\n"
+              % (pk, nm, (P if kd == "P" else Q) % ("K%d" % n)))
     pre = "app/src/main/java/zz/"
     return {"folders": {pre + "shop/ord", pre + "shop/pay", pre + "shop/dlv", pre + "shop/cst",
-                        "adm/src/main/java/zz/shop/adm", pre + "misc"},
+                        "adm/src/main/java/zz/shop/adm", pre + "misc"} | {fb + d for d in plan},
             "groups": [{pre + "shop/ord", pre + "shop/pay", pre + "shop/dlv"},
-                       {pre + "shop/cst", "adm/src/main/java/zz/shop/adm"}],
-            "none": {pre + "misc"}}
+                       {pre + "shop/cst", "adm/src/main/java/zz/shop/adm"},
+                       {fb + "kx/lnd", fb + "ky/lnd"}, {fb + "kw/crd", fb + "kv/crd"}],
+            "none": {pre + "misc", fb + "kz/lnd"}}
 
 
 def verify_folders(out, ans):
@@ -221,8 +240,9 @@ def selftest(cfg, workdir=None, keep=False, quiet=True, seed=None):
     res["pass"] = res["pass"] and FR["SP-F1"] and FR["SP-F2"] and FR["SP-F3"]
     with open(res["report"], "a", encoding="utf-8") as fh:
         fh.write("\n## 업무 폴더(합성)\n\n| 지표 | 뜻 | 값 |\n|---|---|---|\n")
-        for k, nm in (("SP-F1", "업무 폴더를 정답대로 찾음(역할 폴더 건너뜀, 모듈 반복 경로·테스트 폴더 제외)"),
-                      ("SP-F2", "배치가 같은 폴더끼리 같은 틀(더 가진 폴더 포함)"), ("SP-F3", "하위 폴더 없는 폴더는 틀 없음")):
+        for k, nm in (("SP-F1", "업무 폴더를 정답대로 찾음(역할 폴더 건너뜀, 모듈 반복 경로·테스트 폴더 제외, 따로 되풀이되는 업무 이름은 역할 아님)"),
+                      ("SP-F2", "배치가 같은 폴더끼리, 평평한 폴더는 세부 틀 구성이 같은 것끼리 같은 틀"),
+                      ("SP-F3", "배치도 세부 틀도 없는 폴더·구성이 다른 폴더는 틀 없음")):
             fh.write("| %s | %s | %s |\n" % (k, nm, "PASS" if FR[k] else "FAIL"))
         if not all(FR[k] for k in ("SP-F1", "SP-F2", "SP-F3")):
             fh.write("\n상세: %s\n" % (FR["_F"],))
