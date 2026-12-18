@@ -336,6 +336,7 @@ jexpat link run -o out
 | 0.5.0 2단계 selftest(시드 10개) | BP-1~3·5·8 이전과 같음, BP-9 1.00·선택 칸 표시 10/10. 선택 칸을 갈래로 처리하면 10개 중 7개에서 BP-9 0.50 |
 | 0.5.0 3단계 selftest(시드 10개) | LP-1~4·6·7 전부 1.00. `label_by: role`이면 LP-3a 0.75 |
 | 0.5.0 공개 코드 변화 | 연계 패턴 eGov 46→43, mall 16→17, RuoYi·petclinic 같음. 세부 모양→연계 모양 eGov 638→632, mall 114→105. 행위 패턴 mall 14→13(갈래 8→6, 선택 칸 있는 관용구 3), eGov 23 그대로(선택 칸 8). 데이터 항목은 mall만 생김(42종, 줄기 421) |
+| 0.8.0 bench 4종 + selftest | 필수 점검 전부 통과(코퍼스마다 17/17, selftest 54/54), 사이클 표 포함 2번 실행 해시 동일. 사이클 틀 / 틀에 든 비율: eGov 144 / 88.0%(가장 큰 틀: Controller → Service → ServiceImpl → DAO → mapper → SELECT, 257건), RuoYi 49 / 82.0%, mall 39 / 99.4%, petclinic 5 / 72.0%. 공개 코드 결과는 눈으로 확인만 함 |
 | 0.7.0 bench 4종 + selftest | 필수 점검 전부 통과(selftest 50/50). eGov·mall의 기존 1·2·3단계·추가 분석 표 해시는 0.6.2 개발본과 같고 새 표만 늘어남. SQL 수 같음(eGov 10,240, mall 602, RuoYi 155, petclinic 1). 공개 코드 4종에서 고른 프로필 없음. 업무 폴더 / 폴더 틀: eGov 158 / 4(가장 큰 틀 133개 폴더: service·service/impl·web), mall 9 / 2(모듈 단위로 나옴), RuoYi 30 / 1, petclinic 5 / 0(하위 폴더 없음). 공개 코드 결과는 눈으로 확인만 함 |
 | 업무영역 | eGov 깊이 2(확정), mall·RuoYi·petclinic 깊이 1(확정) |
 | 생성 코드 의심 | mall 패턴 18개 중 9개(실제로 코드 생성기가 만든 `*Example` 클래스들), 나머지 코드 0개 |
