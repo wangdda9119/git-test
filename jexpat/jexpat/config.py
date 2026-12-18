@@ -7,7 +7,7 @@ import copy
 
 import yaml
 
-TOOL_VERSION = "0.7.3"
+TOOL_VERSION = "0.8.0"
 SCHEMA_VERSION = "fnd-1.2"
 
 FND = {
@@ -146,7 +146,13 @@ ASSET = {
     "table_strip_schema": True,      # 테이블 이름 앞 소유자(스키마) 이름을 떼고 합쳐 센다(SCH.TB와 TB를 같은 테이블로)
 }
 
-DEFAULTS = {"fnd": FND, "pattern": PATTERN, "behavior": BEHAVIOR, "link": LINK, "asset": ASSET}
+CYCLE = {
+    "similar": 0.7,      # 사이클 표지 집합이 대표와 이만큼(Jaccard) 겹치면 같은 사이클 틀
+    "min_members": 2,    # 사이클 틀·폴더 틀이 되려면 이만큼 이상
+    "res_dir_min_folders": 3,  # 자원 폴더 이름을 이만큼 이상의 업무 폴더가 함께 쓰면 그 이름을 자원 종류로 씀
+}
+
+DEFAULTS = {"fnd": FND, "pattern": PATTERN, "behavior": BEHAVIOR, "link": LINK, "asset": ASSET, "cycle": CYCLE}
 
 
 def _coerce(old, s):

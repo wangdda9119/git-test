@@ -20,6 +20,7 @@ from .sp.run import run as sp_run
 from .bp.run import run as bp_run
 from .lp.run import run as lp_run
 from .asset.run import run as as_run
+from .cy.run import run as cy_run
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench_data")
 
@@ -94,6 +95,9 @@ def _hashes(o):
     h.update({"link." + k: v for k, v in hl.items()})
     ha = json.load(open(os.path.join(o, "asset", "table_hashes.json"), encoding="utf-8"))
     h.update({"asset." + k: v for k, v in ha.items()})
+    hc = os.path.join(o, "cycle", "table_hashes.json")
+    if os.path.exists(hc):
+        h.update({"cycle." + k: v for k, v in json.load(open(hc, encoding="utf-8")).items()})
     return h
 
 
@@ -127,6 +131,7 @@ def run_all(cdir, out, only, jobs, base_cfg):
             bp_run(o1, cfg, quiet=True)
             lp_run(o1, cfg, quiet=True)
             as_run(o1, cfg, quiet=True)
+            cy_run(o1, cfg, quiet=True)
         except Exception as e:  # 한 코퍼스 실패가 전체를 멈추지 않게
             rows.append((name, "G-RUN", "실행 오류", "gate", repr(e)[:200], "", "FAIL", ""))
             continue
@@ -137,6 +142,7 @@ def run_all(cdir, out, only, jobs, base_cfg):
         bp_run(o2, cfg, quiet=True)
         lp_run(o2, cfg, quiet=True)
         as_run(o2, cfg, quiet=True)
+        cy_run(o2, cfg, quiet=True)
         from .report_html import build as html_build, content_key
         r1, r2 = html_build(o1), html_build(o2)
         same = bool(r1 and r2) and content_key(o1) == content_key(o2)
@@ -144,7 +150,7 @@ def run_all(cdir, out, only, jobs, base_cfg):
                      "동일" if same else ("없음" if not (r1 and r2) else "다름"), "동일", "PASS" if same else "FAIL", ""))
         h1, h2 = _hashes(o1), _hashes(o2)
         diff = sorted(k for k in h1 if h1[k] != h2.get(k))
-        rows.append((name, "G0", "결정성: 2회 실행(병렬 %d / 단일) 기본·패턴·행위·연계·추가 분석 표 해시 동일" % jobs, "gate",
+        rows.append((name, "G0", "결정성: 2회 실행(병렬 %d / 단일) 기본·패턴·행위·연계·추가 분석·사이클 표 해시 동일" % jobs, "gate",
                      "동일" if not diff else "다름: " + ",".join(diff), "동일", "PASS" if not diff else "FAIL", ""))
         shutil.rmtree(o2, ignore_errors=True)
         con = duckdb.connect(os.path.join(o1, "fnd.duckdb"), read_only=True)
@@ -255,6 +261,15 @@ def run_all(cdir, out, only, jobs, base_cfg):
                 rows.append(("selftest", k, nm, "gate", str(bool(r[k])), "True", "PASS" if r[k] else "FAIL", ""))
     except Exception as e:
         rows.append(("selftest", "A-RUN", "추가 분석 selftest 실행", "gate", repr(e)[:200], "", "FAIL", ""))
+    from .cy.verify import selftest as cy_selftest
+    print("[selftest] 업무 사이클 합성 정답 대조", flush=True)
+    try:
+        r = cy_selftest(base_cfg, workdir=os.path.join(out, "_cy_selftest"), quiet=True)
+        for k, nm in (("CY-1", "합성: 사이클 단계(진입→호출→자원→SQL)"), ("CY-2", "합성: 사이클 틀 묶기"),
+                      ("CY-3", "합성: 폴더 틀(사이클 기준)"), ("CY-4", "합성: 자원 종류 표지")):
+            rows.append(("selftest", k, nm, "gate", str(bool(r[k])), "True", "PASS" if r[k] else "FAIL", ""))
+    except Exception as e:
+        rows.append(("selftest", "C-RUN", "업무 사이클 selftest 실행", "gate", repr(e)[:200], "", "FAIL", ""))
     write_report(out, rows, summ, corpora)
     return 0 if all(r[6] not in ("FAIL", "ERROR") for r in rows) else 1
 

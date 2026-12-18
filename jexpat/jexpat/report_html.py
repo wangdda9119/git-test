@@ -15,11 +15,12 @@ from . import config as C
 MAX_UNITS = 30000      # 단위 찾기 표에 넣는 최대 단위 수
 MAX_ROWS = 2000        # 긴 표(작업 묶음·영향·항목·미포함 클래스)에 넣는 최대 줄 수
 MAX_TEMPLATE = 6000    # 패턴 틀 글자 수 상한
+MAX_CY_STEPS = 80000   # 업무 사이클 단계 표에 넣는 최대 줄 수
 _TIME = re.compile(r"\d(?:\.\d+)?\s?s\b|/s\b|\d초")  # 처리 시간이 든 측정값
 
 DBS = (("fnd", "fnd.duckdb"), ("sp", os.path.join("pattern", "pattern.duckdb")),
        ("bp", os.path.join("behavior", "behavior.duckdb")), ("lp", os.path.join("link", "link.duckdb")),
-       ("ast", os.path.join("asset", "asset.duckdb")))
+       ("ast", os.path.join("asset", "asset.duckdb")), ("cy", os.path.join("cycle", "cycle.duckdb")))
 
 
 def _open(out):
@@ -96,7 +97,8 @@ def collect(out):
         if "area_groups" in have["fnd"]:
             D["areas"] = [_clean_row(r) for r in _rows(con, "fnd", "area_groups", order="ORDER BY types DESC")]
     for st, db, mt, ri in (("1단계", "sp", "sp_metrics", "sp_run_info"), ("2단계", "bp", "bp_metrics", "bp_run_info"),
-                           ("3단계", "lp", "lp_metrics", "lp_run_info"), ("추가", "ast", "asset_metrics", "asset_run_info")):
+                           ("3단계", "lp", "lp_metrics", "lp_run_info"), ("추가", "ast", "asset_metrics", "asset_run_info"),
+                           ("사이클", "cy", "cy_metrics", "cy_run_info")):
         if db in have and mt in have[db]:
             for r in _rows(con, db, mt):
                 D["metrics"].append(dict(stage=st, **r))
@@ -109,6 +111,8 @@ def collect(out):
         _lp(con, have, D)
     if "ast" in have:
         _as(con, have, D)
+    if "cy" in have:
+        _cy(con, have, D)
     _units(con, have, D)
     D["metrics"] = [_clean_row(r) for r in D["metrics"]]
     con.close()
@@ -202,6 +206,35 @@ def _lp(con, have, D):
         D["kpi"]["lp_items"] = con.execute("SELECT count(*) FROM lp.lp_items").fetchone()[0]
     if "lp_link_contexts" in t:
         D["lp_contexts"] = [_clean_row(r) for r in _rows(con, "lp", "lp_link_contexts", order="ORDER BY sites DESC")]
+
+
+def _cy(con, have, D):
+    """업무 사이클: 폴더 틀·사이클 틀·업무 폴더·사이클·단계(단계는 사이클 번호로 묶어 짧게)."""
+    D["cy_folder_patterns"] = [_clean_row(r) for r in _rows(con, "cy", "cy_folder_patterns",
+                                                           order="ORDER BY folders DESC, entries DESC, folder_pattern")]
+    D["cy_patterns"] = [_clean_row(r) for r in _rows(con, "cy", "cy_patterns",
+                                                    order="ORDER BY entries DESC, cycle_pattern")]
+    D["cy_folders"] = [_clean_row(r) for r in _rows(con, "cy", "cy_folders", order="ORDER BY entries DESC, folder")]
+    cols = ["entry_unit", "entry_type", "entry_method", "folder", "cycle_pattern", "similarity", "entry_sp",
+            "n_methods", "n_classes", "n_res", "n_sql", "sql_kinds", "tables", "other_folders", "flow"]
+    cyc = [_clean_row(r) for r in _rows(con, "cy", "cy_cycles", cols, order="ORDER BY folder, entry_unit")]
+    idx = {}
+    for i, c in enumerate(cyc):
+        idx[c.pop("entry_unit")] = i
+        c["i"] = i
+    D["cy_cycles"] = cyc
+    st = {}
+    n = 0
+    for eu, d, kind, src, node, lb, sp, fo, det in con.execute(
+            "SELECT entry_unit, depth, kind, src, node, label, sp_pattern, folder, detail FROM cy.cy_steps "
+            "ORDER BY entry_unit, step").fetchall():
+        if n >= MAX_CY_STEPS:
+            break
+        n += 1
+        st.setdefault(str(idx.get(eu)), []).append([d, kind, node, lb, sp, fo, det])
+    D["cy_steps"] = st
+    D["kpi"]["cy_cycles"] = len(cyc)
+    D["kpi"]["cy_patterns"] = len(D["cy_patterns"])
 
 
 def _as(con, have, D):
@@ -744,6 +777,39 @@ lp(){const v=[h('h1',{cls:'s3'},stTag(3),'진입점에서 XML까지 연결이 �
   table([{k:'item',t:'항목',mono:1},{k:'chains',t:'진입점',num:1},{k:'areas',t:'업무영역',num:1}],D.lp_items,{sort:'chains',limit:30})));
  return v},
 
+cy(){const v=[h('h1',{cls:'s4'},h('span',{cls:'stt s4'},'업무 사이클'),'진입점 하나의 한 바퀴를 업무 폴더 단위로'),
+  how('읽는 법',['진입점 하나 = 업무 한 건(다른 메서드가 부르지 않고, 다른 메서드나 자원 파일로 이어지는 업무 메서드).','한 바퀴 = 진입 메서드 → 부르는 클래스·메서드(각 메서드의 1단계 세부 틀) → 자원 파일(XML) → SQL 종류.','사이클 틀 = 한 바퀴의 구성이 같은(또는 거의 같은) 진입점 묶음. 자원 종류·SQL 종류가 같은 것끼리만 묶습니다.','폴더 틀 = 든 사이클 틀 구성이 같은 업무 폴더 묶음. 각 줄을 누르면 안쪽이 열립니다.'])];
+ const C=D.cy_cycles||[],S=D.cy_steps||{},CP=D.cy_patterns||[],CF=D.cy_folder_patterns||[],FO=D.cy_folders||[];
+ const CYN={};CP.forEach((p,i)=>CYN[p.cycle_pattern]='사이클 '+(i+1));const CFN={};CF.forEach((p,i)=>CFN[p.folder_pattern]='폴더 틀 '+(i+1));
+ const cyn=id=>id&&CYN[id]?h('span',{cls:'nm',title:id,on:{click:e=>{e.stopPropagation();openCP(CP.find(p=>p.cycle_pattern===id))}}},CYN[id]):h('span',{cls:'dim'},'없음');
+ const cyList=t=>h('span',null,...String(t||'').split(/,\s*/).filter(Boolean).map((x,i)=>{const m=x.match(/^(CY-[^()]+)(\(.*\))?$/);return h('span',null,i?', ':'',m?cyn(m[1]):x,m&&m[2]?h('span',{cls:'dim small'},m[2]):'')}));
+ const KC={'진입':'s1','호출':'s2','자원':'s3','SQL':'s4'};
+ const flowView=t=>h('div',{cls:'ccs'},String(t||'').split(' → ').flatMap((x,i)=>{const k=x.split(' ')[0];return [i?h('span',{cls:'arw'},'→'):'',h('span',{cls:'cc'},h('b',{style:'margin-right:6px'},k),x.slice(k.length+1).split('·').join(' · '))]}));
+ const shortN=(k,n)=>k==='진입'||k==='호출'?String(n).split('#').slice(1).map((x,i)=>i?x:x.split('.').pop()).join('.'):k==='자원'?String(n).split('/').pop():String(n).split('/').pop();
+ function stepTree(c){const L=S[String(c.i)]||[];if(!L.length)return h('p',{cls:'small muted'},'단계 기록 없음(보고서 상한 초과)');
+  return h('div',{cls:'steps'},L.map(([d,k,n,lb,sp,fo,det])=>h('div',{cls:'row',style:'padding-left:'+(Math.min(d,8)*18)+'px'},
+   h('span',{cls:'stt '+(KC[k]||'')},k),h('span',{cls:'mono',title:n},shortN(k,n)),h('span',{cls:'dim small'},lb||''),sp?nm(1,sp):'',
+   fo&&fo!==c.folder?h('span',{cls:'small'},'다른 폴더: '+fo.split('/').slice(-2).join('/')):'',det?h('span',{cls:'small muted'},det):'')))}
+ function openCycle(c){openDrawer(c.entry_method,c.folder,h('div',null,
+   h('div',{cls:'kv'},...[['사이클 틀',cyn(c.cycle_pattern)],['진입 메서드 세부 틀',c.entry_sp?nm(1,c.entry_sp):'없음'],['메서드 / 클래스',c.n_methods+' / '+c.n_classes],['자원 파일 / SQL',c.n_res+' / '+c.n_sql],['SQL 종류',c.sql_kinds||'-'],['테이블',c.tables||'-'],['다른 업무 폴더 호출',c.other_folders||'-']].flatMap(([k,x])=>[h('div',null,k),h('div',null,x)])),
+   h('h3',null,'한 바퀴'),flowView(c.flow),h('h3',null,'단계(들여쓰기 = 깊이)'),stepTree(c)))}
+ const cycTable=L=>table([{k:'entry_method',t:'진입 메서드',mono:1,w:1},{k:'folder',t:'업무 폴더',mono:1,w:1,f:r=>r.folder.split('/').slice(-3).join('/')},{k:'cycle_pattern',t:'사이클 틀',f:r=>cyn(r.cycle_pattern)},{k:'n_methods',t:'메서드',num:1},{k:'n_res',t:'자원',num:1},{k:'sql_kinds',t:'SQL',w:1}],L,{limit:50,onRow:openCycle,text:r=>r.entry_method+' '+r.folder+' '+(r.tables||'')});
+ function openCP(p){if(!p)return;const L=C.filter(c=>c.cycle_pattern===p.cycle_pattern);const rep=C.find(c=>c.entry_method&&L.includes(c))||L[0];
+  openDrawer(CYN[p.cycle_pattern],p.cycle_pattern+' · 진입점 '+p.entries+'개 · 업무 폴더 '+p.folders+'개',h('div',null,
+   h('h3',null,'한 바퀴(대표)'),flowView(p.flow),h('div',{cls:'kv'},h('div',null,'모두 같음'),h('div',null,p.common||'-'),h('div',null,'일부만'),h('div',null,String(p.partial||'-').replace(/(^|, )([ECRQ]):/g,(m,a,k)=>a+({E:'진입 ',C:'호출 ',R:'자원 ',Q:'SQL '}[k])).replace(/·-/g,'')),h('div',null,'SQL'),h('div',null,p.sql_kinds||'-'),h('div',null,'업무 폴더'),h('div',{cls:'small mono'},String(p.folder_list||'-').split(/,\s*/).map(x=>x.split('/').slice(-3).join('/')).join(', '))),
+   rep?[h('h3',null,'대표 진입점의 단계: '+rep.entry_method),stepTree(rep)]:'',h('h3',null,'진입점'),cycTable(L)))}
+ function openFolderC(f){const L=C.filter(c=>c.folder===f.folder);openDrawer(f.folder,'업무 폴더 · 진입점 '+L.length+'개',h('div',null,
+   h('div',{cls:'kv'},...[['폴더 틀',f.folder_pattern?CFN[f.folder_pattern]||f.folder_pattern:'없음'],['사이클 틀 구성',f.cycle_patterns?cyList(f.cycle_patterns):'-'],['클래스 / 사이클이 거치는 클래스',(f.classes||0)+' / '+(f.classes_in_cycle||0)],['SQL',f.sql_kinds||'-'],['다른 업무 폴더 호출',f.outside_folders||'-']].flatMap(([k,x])=>[h('div',null,k),h('div',null,x)])),
+   h('h3',null,'진입점(누르면 한 바퀴)'),cycTable(L)))}
+ function openCF(p){const names=String(p.member_list||'').split('\n').filter(Boolean);const F=FO.filter(f=>names.includes(f.folder));
+  openDrawer(CFN[p.folder_pattern],p.folder_pattern+' · 업무 폴더 '+p.folders+'개',h('div',null,
+   h('div',{cls:'kv'},h('div',null,'공통 사이클 틀'),h('div',null,cyList(p.common)||'-'),h('div',null,'일부'),h('div',null,p.partial?cyList(p.partial):'-')),
+   h('h3',null,'든 업무 폴더'),table([{k:'folder',t:'업무 폴더',mono:1,w:1},{k:'similarity',t:'구성 겹침',num:1},{k:'entries',t:'진입점',num:1},{k:'cycle_patterns',t:'사이클 틀 구성',w:1,f:r=>cyList(r.cycle_patterns)}],F,{sort:'entries',search:false,onRow:openFolderC})))}
+ v.push(card('폴더 틀(사이클 기준) '+CF.length+'개',CF.length?table([{k:'folder_pattern',t:'폴더 틀',f:r=>h('b',null,CFN[r.folder_pattern])},{k:'folders',t:'폴더',num:1},{k:'same',t:'구성 완전 같음',num:1},{k:'entries',t:'진입점',num:1},{k:'common',t:'공통 사이클 틀',w:1,f:r=>cyList(r.common)},{k:'rep_folder',t:'예',mono:1,w:1,f:r=>String(r.rep_folder).split('/').slice(-3).join('/')}],CF,{sort:'folders',search:false,onRow:openCF}):h('p',{cls:'small muted'},'사이클 틀 구성이 같은 업무 폴더가 2개 이상인 것이 없습니다.')));
+ v.push(card('사이클 틀 '+CP.length+'개',table([{k:'cycle_pattern',t:'사이클 틀',f:r=>h('b',null,CYN[r.cycle_pattern])},{k:'entries',t:'진입점',num:1},{k:'same',t:'구성 완전 같음',num:1},{k:'folders',t:'업무 폴더',num:1},{k:'flow',t:'한 바퀴(대표)',w:1},{k:'sql_kinds',t:'SQL',w:1}],CP,{sort:'entries',limit:50,onRow:openCP,text:r=>r.cycle_pattern+' '+r.flow})));
+ v.push(card('업무 폴더 '+FO.length+'개',table([{k:'folder',t:'업무 폴더',mono:1,w:1},{k:'entries',t:'진입점',num:1},{k:'entries_in_pattern',t:'틀에 듦',num:1},{k:'folder_pattern',t:'폴더 틀',f:r=>r.folder_pattern?CFN[r.folder_pattern]:h('span',{cls:'dim'},'없음')},{k:'cycle_patterns',t:'사이클 틀 구성',w:1,f:r=>cyList(r.cycle_patterns)},{k:'sql_kinds',t:'SQL',w:1}],FO,{sort:'entries',limit:50,onRow:openFolderC})));
+ v.push(card('진입점 '+fmt(C.length)+'개',cycTable(C)));
+ return v},
 ast(){const v=[h('h1',{cls:'s4'},h('span',{cls:'stt s4'},'추가 분석'),'SQL·라이브러리·복잡도·안 쓰는 코드·외부 연동·약어'),
   how('읽는 법',['소스를 다시 읽어 1·2·3단계와 다른 정보를 뽑았습니다. 모두 기계 규칙이고, "후보"·"추정"은 사람이 확인해야 합니다.','각 칸 위 "쓰임"은 소스 전환 때 어디에 쓰는지입니다. 줄을 누르면 자세히 열리는 표도 있습니다.','상한을 넘는 긴 표는 앞부분만 넣었습니다. 전체는 asset/csv/ 에 있습니다.'])];
  const g=K.as_cc_grade||{};const sh=(n,tot)=>tot>(n||0)?' (표에는 앞 '+fmt(n)+'개)':'';
@@ -810,7 +876,7 @@ units(){const v=[h('h1',null,'메서드 찾기'),how('읽는 법',['메서드 �
  VIEWS._ut=t;v.push(card('메서드 '+fmt(U.length)+'개',t));return v}
 };
 
-const NAV=[['home','처음 보는 분께','',null],['sp','1단계 구조','코드 모양','sp'],['bp','2단계 행위','호출 순서','bp'],['lp','3단계 연계','진입점→XML','lp'],['ast','추가 분석','SQL·라이브러리 등','ast'],['units','메서드 찾기','',null]];
+const NAV=[['home','처음 보는 분께','',null],['cy','업무 사이클','진입점 한 바퀴·폴더','cy'],['sp','1단계 구조','코드 모양','sp'],['bp','2단계 행위','호출 순서','bp'],['lp','3단계 연계','진입점→XML','lp'],['ast','추가 분석','SQL·라이브러리 등','ast'],['units','메서드 찾기','',null]];
 function navDraw(cur){$('#nav').replaceChildren(...NAV.map(([k,t,s,need])=>{const lv={sp:1,bp:2,lp:3,ast:4}[k];return h('a',{href:'#'+k,cls:(k===cur?'on':'')+(need&&!has(need)?' off':'')+(lv?' s'+lv:'')},lv?h('span',{cls:'dot'}):'',t,s?h('small',null,s):'')}))}
 const cache={};
 function go(k){if(!VIEWS[k]||k.startsWith('_'))k='home';closeDrawer();if(location.hash!=='#'+k)history.replaceState(null,'','#'+k);navDraw(k);
