@@ -13,7 +13,7 @@
 폴더 구성 표지(비교에 쓰는 것):
   dir:하위 역할 폴더 경로, role:클래스 역할(프로필 class_roles 우선, 없으면 기본 단계 역할),
   ext:자바 아닌 파일 확장자, edge:같은 폴더 안 역할→역할 호출, pair:역할→같은 이름 파일 확장자.
-묶기: 하위 폴더나 정의 파일이 있는 폴더는 배치 표지(dir·ext)로, 없는 평평한 폴더는 든 메서드 세부 틀(얇은 틀 제외)의
+묶기: 하위 역할 폴더가 있는 폴더는 배치 표지(dir·ext)로, 없는 평평한 폴더는 든 메서드 세부 틀(얇은 틀 제외)의
   구성으로 묶는다(basis 칸). 흔한 구성부터 대표로 삼고, 대표와 겹침 비율(Jaccard) folder_similar 이상이면
   그 틀에 붙인다(더 가지거나 덜 가진 것은 '일부'로 보임). similarity 칸 = 대표와의 Jaccard.
   역할·호출·같은 이름 파일은 묶는 데 쓰지 않고, 틀 안에서 공통/일부로 나눠 보여 준다."""
@@ -251,8 +251,10 @@ def analyze(out, units, assign, shape_of_cls, pcfg, profiles=(), thin=frozenset(
     th = pcfg.get("folder_similar", 0.7)
     lay = {b: frozenset(x for x in F[b]["feats"] if x.startswith(("dir:", "ext:"))) for b in F}
     comp = {b: frozenset("pat:" + x for x in F[b]["pats"]) for b in F}
-    basis = {b: ("배치" if lay[b] else "세부 틀 구성" if comp[b] else None) for b in F}
-    key = {b: (lay[b] if lay[b] else comp[b]) for b in F}
+    # 배치 기준은 하위 역할 폴더가 있을 때만(정의 파일 확장자만 같은 것으로는 묶지 않음)
+    has_dir = {b: any(x.startswith("dir:") for x in lay[b]) for b in F}
+    basis = {b: ("배치" if has_dir[b] else "세부 틀 구성" if comp[b] else None) for b in F}
+    key = {b: (lay[b] if has_dir[b] else comp[b]) for b in F}
     groups = []
     member = {}
     for bs in ("배치", "세부 틀 구성"):

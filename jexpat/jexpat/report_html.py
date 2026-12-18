@@ -698,7 +698,7 @@ sp(){const v=[h('h1',{cls:'s1'},stTag(1),'업무 폴더와 코드 모양'),
    h('h3',null,'클래스'),table([{k:'type_fqn',t:'클래스',mono:1,w:1,f:r=>r.type_fqn.split('.').pop()},{k:'role',t:'역할'},{k:'shape_id',t:'클래스 모양',mono:1},{k:'units',t:'비교 메서드',num:1},{k:'units_in_pattern',t:'세부 틀에 듦',num:1},{k:'thin_units',t:'그중 얇은 틀',num:1},{k:'patterns',t:'세부 틀',w:1,f:r=>r.patterns?pidList(r.patterns):h('span',{cls:'dim'},'-')}],L,{limit:100,search:L.length>15})))};
  const openFP=p=>{const names=String(p.member_list||'').split('\n').filter(Boolean);const F=(D.sp_folders||[]).filter(f=>names.includes(f.folder));openDrawer(p.folder_pattern,'폴더 틀 · 업무 폴더 '+p.folders+'개',h('div',null,
    h('div',{cls:'kv'},h('div',null,'공통'),h('div',null,p.common||'-'),h('div',null,'일부'),h('div',null,p.partial||'-'),h('div',null,'공통 세부 틀'),h('div',null,p.common_patterns?pidList(p.common_patterns):'-')),
-   h('h3',null,'든 업무 폴더'),table([{k:'folder',t:'업무 폴더',mono:1,w:1},{k:'similarity',t:'배치 겹침',num:1},{k:'classes',t:'클래스',num:1},{k:'sub_dirs',t:'하위 폴더',mono:1},{k:'roles',t:'역할'}],F,{sort:'classes',limit:100,onRow:openFolder})))};
+   h('h3',null,'든 업무 폴더'),table([{k:'folder',t:'업무 폴더',mono:1,w:1},{k:'similarity',t:'구성 겹침',num:1},{k:'classes',t:'클래스',num:1},{k:'sub_dirs',t:'하위 폴더',mono:1},{k:'roles',t:'역할'}],F,{sort:'classes',limit:100,onRow:openFolder})))};
  if((D.sp_folders||[]).length){const fp=D.sp_folder_patterns||[];
   v.push(card('업무 폴더 '+fmt(D.sp_folders.length)+'개 · 폴더 틀 '+fp.length+'개',
    h('p',{cls:'small muted',style:'margin-top:-4px'},'업무 폴더 = 여러 곳에 되풀이되는 하위 폴더(biz·service·mapper 같은 역할 폴더)를 건너뛰고 올라가 만나는 폴더. 폴더 틀 = 하위 폴더·정의 파일 배치가 비슷한 업무 폴더 묶음입니다. 하위 폴더가 없는 업무 폴더는 안에 든 메서드 세부 틀 구성으로 묶습니다(묶은 기준: 세부 틀 구성).'),
